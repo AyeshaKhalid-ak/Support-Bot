@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<script type="application/json" id="cowork-artifact-meta">
+{
+  "name": "Asaar Medical — Combined Dashboard",
+  "schemaVersion": 1,
+  "description": "Combined dashboard for Asaar Medical: Slack Audit (11 issues), Guides KB (7 docs), ClickUp Audit (25 tasks), RAG Dataset (30 Q&A pairs) — all in one tabbed interface."
+}
+</script>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Asaar Medical — Dashboard</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f1f5f9; color: #1a1a2e; }
+
+  /* ── Master Nav ── */
+  .master-header { background: #0f172a; color: white; padding: 16px 32px; display: flex; align-items: center; gap: 14px; border-bottom: 1px solid #1e293b; }
+  .master-logo { width: 34px; height: 34px; background: #3b82f6; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 13px; flex-shrink: 0; color: white; }
+  .master-title { font-size: 16px; font-weight: 700; }
+  .master-subtitle { font-size: 11px; color: #64748b; margin-top: 2px; }
+  .master-tabs { display: flex; gap: 2px; background: #1e293b; padding: 8px 32px; border-bottom: 2px solid #334155; }
+  .master-tab { padding: 9px 18px; font-size: 13px; font-weight: 600; cursor: pointer; border: none; background: transparent; color: #94a3b8; border-radius: 6px; transition: all 0.15s; display: flex; align-items: center; gap: 8px; }
+  .master-tab:hover { background: #334155; color: #e2e8f0; }
+  .master-tab.t-slack.active  { background: #1e3a5f; color: #93c5fd; }
+  .master-tab.t-guides.active { background: #064e3b; color: #6ee7b7; }
+  .master-tab.t-cu.active     { background: #3b0764; color: #d8b4fe; }
+  .master-tab.t-rag.active    { background: #0c3560; color: #7dd3fc; }
+  .tab-count { font-size: 10px; font-weight: 800; padding: 1px 7px; border-radius: 10px; background: rgba(255,255,255,0.13); }
+
+  /* ── Panel show/hide ── */
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+
+  /* ── Common base ── */
+  .header { color: white; padding: 24px 32px; }
+  .header h1 { font-size: 20px; font-weight: 700; }
+  .header p  { font-size: 13px; opacity: 0.75; margin-top: 4px; }
+  .meta { display: flex; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
+  .meta-item { font-size: 12px; background: rgba(255,255,255,0.12); padding: 4px 10px; border-radius: 4px; }
+  .content { padding: 24px 32px; }
+  .summary-row { display: flex; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
+  .summary-card { background: white; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 18px; flex: 1; min-width: 110px; text-align: center; }
+  .summary-num { font-size: 26px; font-weight: 700; }
+  .summary-label { font-size: 11px; color: #64748b; margin-top: 3px; }
+  .filter-bar, .filter-row { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+  .filter-btn { padding: 5px 14px; border-radius: 20px; border: 1px solid #e2e8f0; background: white; font-size: 12px; cursor: pointer; color: #64748b; transition: all 0.15s; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { background: #f1f5f9; text-align: left; padding: 8px 12px; font-size: 11px; text-transform: uppercase; color: #64748b; }
+  td { padding: 8px 12px; border-bottom: 1px solid #f1f5f9; vertical-align: top; color: #334155; }
+  tr:last-child td { border-bottom: none; }
+  .p0b { background: #fee2e2; color: #dc2626; }
+  .p1b { background: #ffedd5; color: #ea580c; }
+  .p2b { background: #fef9c3; color: #ca8a04; }
+  .p3b { background: #dbeafe; color: #2563eb; }
+
+  /* ── Panel header colors ── */
+  .panel-slack .header  { background: #1a1a2e; }
+  .panel-guides .header { background: #064e3b; }
+  .panel-cu .header     { background: #4c1d95; }
+  .panel-rag .header    { background: #0f4c81; }
+
+  /* ── Filter active per panel ── */
+  .panel-slack .filter-btn.active { background: #1a1a2e; color: white; border-color: #1a1a2e; }
+  .panel-cu .filter-btn.active    { background: #4c1d95; color: white; border-color: #4c1d95; }
+
+  /* ────────────────────────────────────────
+     SLACK STYLES
+  ──────────────────────────────────────── */
+  .slack-section-title { font-size: 15px; font-weight: 700; color: #1a1a2e; margin: 28px 0 12px; text-transform: uppercase; letter-spacing: 0.05em; }
+  .priority-badge { font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 4px; min-width: 32px; text-align: center; }
+  .status-badge { font-size: 11px; padding: 2px 10px; border-radius: 12px; margin-left: auto; }
+  .status-critical  { background: #fee2e2; color: #dc2626; }
+  .status-unresolved { background: #fef3c7; color: #92400e; }
+  .status-workaround { background: #fef9c3; color: #78350f; }
+  .status-unknown   { background: #f1f5f9; color: #64748b; }
+  .freq-badge { font-size: 11px; color: #64748b; }
+  .issue-card { background: white; border-radius: 8px; border: 1px solid #e2e8f0; margin-bottom: 10px; overflow: hidden; }
+  .issue-header { display: flex; align-items: center; gap: 12px; padding: 14px 18px; cursor: pointer; }
+  .issue-header:hover { background: #f8f9fa; }
+  .issue-title { font-size: 14px; font-weight: 600; flex: 1; }
+  .issue-body { padding: 0 18px 14px; border-top: 1px solid #f1f5f9; display: none; }
+  .issue-body.open { display: block; }
+  .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+  .detail-item label { font-size: 11px; text-transform: uppercase; color: #94a3b8; display: block; margin-bottom: 3px; }
+  .detail-item p { font-size: 13px; color: #334155; }
+  .rag-no { color: #dc2626; font-weight: 600; }
+  .rag-partial { color: #f59e0b; font-weight: 600; }
+  .chevron { font-size: 12px; color: #94a3b8; transition: transform 0.2s; }
+  .chevron.open { transform: rotate(180deg); }
+  .people-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; margin-top: 12px; }
+  .person-card { background: white; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 14px; }
+  .person-name { font-size: 13px; font-weight: 600; }
+  .person-role { font-size: 11px; color: #64748b; margin-top: 2px; }
+  .red { color: #dc2626; } .orange { color: #ea580c; } .yellow { color: #ca8a04; }
+
+  /* ────────────────────────────────────────
+     GUIDES KB STYLES
+  ──────────────────────────────────────── */
+  .kb-layout { display: flex; min-height: calc(100vh - 130px); }
+  .kb-sidebar { width: 220px; min-width: 220px; background: white; border-right: 1px solid #e2e8f0; padding: 16px 0; }
+  .kb-nav { padding: 9px 20px; font-size: 13px; cursor: pointer; color: #64748b; border-left: 3px solid transparent; transition: all 0.15s; }
+  .kb-nav:hover { background: #f8f9fa; color: #1a1a2e; }
+  .kb-nav.active { background: #f0fdf4; color: #064e3b; border-left-color: #064e3b; font-weight: 600; }
+  .kb-main { flex: 1; padding: 24px 32px; max-width: 860px; overflow-y: auto; }
+  .kb-section { display: none; }
+  .kb-section.active { display: block; }
+  .kb-section-title { font-size: 18px; font-weight: 700; margin-bottom: 16px; color: #1a1a2e; padding-bottom: 10px; border-bottom: 2px solid #e2e8f0; }
+  .doc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  .doc-card { background: white; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 16px; }
+  .doc-name { font-size: 13px; font-weight: 600; }
+  .doc-meta { display: flex; gap: 8px; margin-top: 6px; }
+  .quality-badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; }
+  .q-solid { background: #d1fae5; color: #065f46; }
+  .q-partial { background: #fef3c7; color: #92400e; }
+  .doc-coverage { font-size: 11px; color: #64748b; margin-top: 4px; }
+  .prose { font-size: 13px; line-height: 1.7; color: #334155; margin-bottom: 16px; }
+  .stage-table, .disp-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 20px; }
+  .kb-sub { font-size: 14px; font-weight: 700; color: #1a1a2e; margin: 20px 0 8px; }
+  .gap-card { background: white; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 16px; margin-bottom: 8px; display: flex; align-items: center; gap: 12px; }
+  .p-badge { font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 4px; min-width: 28px; text-align: center; }
+  .gap-title { font-size: 13px; font-weight: 600; }
+  .warn-box { background: #fff7ed; border: 1px solid #fed7aa; border-radius: 6px; padding: 10px 14px; font-size: 13px; color: #92400e; margin-bottom: 12px; }
+  code { background: #f1f5f9; padding: 1px 6px; border-radius: 3px; font-size: 12px; font-family: monospace; }
+  .ctype { display: inline-block; background: #e0f2fe; color: #075985; padding: 2px 8px; border-radius: 4px; font-size: 11px; margin: 2px; }
+  .mtype { display: inline-block; background: #fef3c7; color: #92400e; padding: 2px 8px; border-radius: 4px; font-size: 11px; margin: 2px; }
+
+  /* ────────────────────────────────────────
+     CLICKUP STYLES
+  ──────────────────────────────────────── */
+  .audit-complete { background: #f0fdf4; border: 1px solid #bbf7d0; margin: 16px 32px 0; border-radius: 8px; padding: 12px 16px; font-size: 13px; color: #065f46; display: flex; gap: 10px; align-items: center; }
+  .cu-sep { font-size: 12px; font-weight: 700; text-transform: uppercase; color: #64748b; margin: 20px 0 10px; letter-spacing: 0.05em; display: flex; align-items: center; gap: 8px; }
+  .cu-sep::after { content: ''; flex: 1; height: 1px; background: #e2e8f0; }
+  .task-card { background: white; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 18px; margin-bottom: 8px; display: flex; gap: 12px; align-items: flex-start; }
+  .task-card:hover { border-color: #c4b5fd; }
+  .task-body { flex: 1; min-width: 0; }
+  .task-title { font-size: 14px; font-weight: 600; }
+  .task-meta { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; align-items: center; }
+  .list-tag { font-size: 10px; background: #ede9fe; color: #5b21b6; padding: 2px 8px; border-radius: 10px; }
+  .au-status { font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 10px; }
+  .s-tracked { background: #d1fae5; color: #065f46; }
+  .s-stale   { background: #fef3c7; color: #92400e; }
+  .s-new     { background: #dbeafe; color: #1e40af; }
+  .s-impl    { background: #f1f5f9; color: #475569; }
+  .s-notreq  { background: #fce7f3; color: #9d174d; }
+  .cu-link { font-size: 10px; color: #7c3aed; text-decoration: none; padding: 2px 8px; background: #ede9fe; border-radius: 10px; }
+  .cu-link:hover { background: #ddd6fe; }
+  .task-num { font-size: 11px; color: #94a3b8; min-width: 24px; margin-top: 3px; flex-shrink: 0; }
+  .fnote { font-size: 12px; color: #334155; background: #f8f9fa; border-radius: 4px; padding: 6px 10px; margin-top: 6px; border-left: 3px solid #e2e8f0; }
+  .fnote.green { border-left-color: #16a34a; background: #f0fdf4; }
+  .fnote.yellow{ border-left-color: #d97706; background: #fffbeb; }
+  .fnote.blue  { border-left-color: #2563eb; background: #eff6ff; }
+  .fnote.red   { border-left-color: #dc2626; background: #fef2f2; }
+  .extra-sec { background: white; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px 20px; margin-bottom: 12px; }
+  .extra-title { font-size: 14px; font-weight: 700; margin-bottom: 8px; }
+  .extra-item { font-size: 13px; color: #334155; padding: 6px 0; border-bottom: 1px solid #f1f5f9; display: flex; gap: 12px; align-items: center; }
+  .extra-item:last-child { border-bottom: none; }
+  .chip-ok  { display: inline-block; background: #d1fae5; color: #065f46; padding: 1px 8px; border-radius: 4px; font-size: 10px; font-weight: 700; margin-left: 6px; }
+  .chip-no  { display: inline-block; background: #fee2e2; color: #dc2626; padding: 1px 8px; border-radius: 4px; font-size: 10px; font-weight: 700; margin-left: 6px; }
+
+  /* ────────────────────────────────────────
+     RAG STYLES
+  ──────────────────────────────────────── */
+  .rag-inner { padding: 24px 32px; max-width: 900px; }
+  .search-bar { display: flex; gap: 8px; margin-bottom: 20px; }
+  .search-bar input { flex: 1; padding: 9px 14px; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 14px; outline: none; }
+  .search-bar input:focus { border-color: #0f4c81; }
+  .section-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 20px; }
+  .tab-btn { padding: 5px 14px; border-radius: 20px; border: 1px solid #e2e8f0; background: white; font-size: 12px; cursor: pointer; color: #64748b; }
+  .panel-rag .tab-btn.active { background: #0f4c81; color: white; border-color: #0f4c81; }
+  .qa-card { background: white; border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 10px; overflow: hidden; }
+  .qa-card.escalate { border-left: 3px solid #dc2626; }
+  .qa-header { padding: 14px 18px; cursor: pointer; display: flex; align-items: flex-start; gap: 12px; }
+  .qa-header:hover { background: #f8f9fa; }
+  .stag { font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 4px; min-width: fit-content; margin-top: 1px; }
+  .stag-process     { background: #dbeafe; color: #1e40af; }
+  .stag-stages      { background: #d1fae5; color: #065f46; }
+  .stag-dispositions{ background: #fef3c7; color: #92400e; }
+  .stag-scoring     { background: #ede9fe; color: #5b21b6; }
+  .stag-roles       { background: #fce7f3; color: #9d174d; }
+  .stag-mobile      { background: #ecfccb; color: #3f6212; }
+  .stag-dq          { background: #ffedd5; color: #9a3412; }
+  .stag-contracts   { background: #e0f2fe; color: #075985; }
+  .stag-escalate    { background: #fee2e2; color: #991b1b; }
+  .qa-q { font-size: 14px; font-weight: 600; flex: 1; line-height: 1.4; }
+  .qa-body { padding: 0 18px 14px; border-top: 1px solid #f1f5f9; display: none; }
+  .qa-body.open { display: block; }
+  .qa-a { font-size: 13px; color: #334155; line-height: 1.6; margin-top: 12px; }
+  .qa-src { font-size: 11px; color: #94a3b8; margin-top: 8px; font-style: italic; }
+  .esc-banner { background: #fee2e2; color: #991b1b; font-size: 12px; padding: 6px 12px; border-radius: 4px; margin-top: 10px; font-weight: 600; }
+  .no-results { text-align: center; padding: 40px; color: #94a3b8; font-size: 14px; }
+</style>
+</head>
+<body>
+
+<!-- ═══ MASTER HEADER ═══ -->
+<div class="master-header">
+  <div class="master-logo">AM</div>
+  <div>
+    <div class="master-title">Asaar Medical — Operations Dashboard</div>
+    <div class="master-subtitle">Slack Audit · Guides KB · ClickUp Audit · RAG Dataset</div>
+  </div>
+</div>
+<div class="master-tabs">
+  <button class="master-tab t-slack active" onclick="switchTab('slack',this)">🔴 Slack Audit <span class="tab-count">11</span></button>
+  <button class="master-tab t-guides" onclick="switchTab('guides',this)">📚 Guides KB <span class="tab-count">7 docs</span></button>
+  <button class="master-tab t-cu" onclick="switchTab('cu',this)">✅ ClickUp Audit <span class="tab-count">25</span></button>
+  <button class="master-tab t-rag" onclick="switchTab('rag',this)">🧠 RAG Dataset <span class="tab-count">30 Q&amp;A</span></button>
+</div>
+
+<!-- ═══════════════════════════════════════════
+     PANEL 1: SLACK AUDIT
+════════════════════════════════════════════ -->
+<div class="tab-panel panel-slack active" id="panel-slack">
+  <div class="header">
+    <h1>Asaar Medical — Slack Audit Summary</h1>
+    <p>Channels: #cbs-team · #hubspot-issues &nbsp;|&nbsp; Oct 2024 – Jun 2026</p>
+    <div class="meta">
+      <span class="meta-item">11 Recurring Issues</span>
+      <span class="meta-item">12 Feature Requests</span>
+      <span class="meta-item">5 Key People</span>
+      <span class="meta-item">Compiled June 2026</span>
+    </div>
+  </div>
+  <div class="content">
+    <div class="summary-row">
+      <div class="summary-card"><div class="summary-num red">2</div><div class="summary-label">Critical / P0</div></div>
+      <div class="summary-card"><div class="summary-num orange">5</div><div class="summary-label">High / P1</div></div>
+      <div class="summary-card"><div class="summary-num yellow">4</div><div class="summary-label">Medium / P2</div></div>
+      <div class="summary-card"><div class="summary-num" style="color:#16a34a">0</div><div class="summary-label">Resolved</div></div>
+      <div class="summary-card"><div class="summary-num" style="color:#f59e0b">2</div><div class="summary-label">Partial/Unknown</div></div>
+    </div>
+    <div class="slack-section-title">Issue Log</div>
+    <div class="filter-bar">
+      <button class="filter-btn active" onclick="slackFilter('all',this)">All</button>
+      <button class="filter-btn" onclick="slackFilter('p0',this)">🔴 Critical</button>
+      <button class="filter-btn" onclick="slackFilter('p1',this)">🟠 High</button>
+      <button class="filter-btn" onclick="slackFilter('p2',this)">🟡 Medium</button>
+      <button class="filter-btn" onclick="slackFilter('rag-no',this)">No RAG Answer</button>
+    </div>
+    <div id="slack-issues">
+      <div class="issue-card" data-priority="p0" data-rag="partial">
+        <div class="issue-header" onclick="slackToggle(this)"><span class="priority-badge p0b">P0</span><span class="issue-title">Contract Automation Failure — Wrong Name / Wrong Provider</span><span class="freq-badge">Critical incident</span><span class="status-badge status-critical">🔴 CRITICAL</span><span class="chevron">▼</span></div>
+        <div class="issue-body"><div class="detail-grid">
+          <div class="detail-item"><label>Reported By</label><p>JJ Gilmore</p></div>
+          <div class="detail-item"><label>Frequency</label><p>Critical — near-loss of $7M provider (Dr. Boun, May 22 2026)</p></div>
+          <div class="detail-item"><label>Description</label><p>Wrong name in welcome email ("Singh" used as first name). Contracts sent to wrong providers. Automation fully disabled as of June 2026 — team on manual processing.</p></div>
+          <div class="detail-item"><label>Workaround</label><p>Manual contract processing — all automation bypassed</p></div>
+          <div class="detail-item"><label>Status</label><p>🔴 Automation disabled. No error recovery SOP exists.</p></div>
+          <div class="detail-item"><label>RAG Answer</label><p class="rag-partial">⚠️ Partial — happy path only in Contract Automations doc</p></div>
+        </div></div>
+      </div>
+      <div class="issue-card" data-priority="p0" data-rag="no">
+        <div class="issue-header" onclick="slackToggle(this)"><span class="priority-badge p0b">P0</span><span class="issue-title">Contract Automation — Root Cause Unknown</span><span class="freq-badge">Tied to Issue #4</span><span class="status-badge status-critical">🔴 Investigating</span><span class="chevron">▼</span></div>
+        <div class="issue-body"><div class="detail-grid">
+          <div class="detail-item"><label>Description</label><p>Why "Singh" (last name) was used as first name in welcome email. Why contracts triggered for wrong providers. Root cause not identified.</p></div>
+          <div class="detail-item"><label>RAG Answer</label><p class="rag-no">❌ No</p></div>
+        </div></div>
+      </div>
+      <div class="issue-card" data-priority="p1" data-rag="no">
+        <div class="issue-header" onclick="slackToggle(this)"><span class="priority-badge p1b">P1</span><span class="issue-title">Aloware Calls Not Logging in HubSpot</span><span class="freq-badge">Very High (8+ incidents)</span><span class="status-badge status-unresolved">❌ Unresolved</span><span class="chevron">▼</span></div>
+        <div class="issue-body"><div class="detail-grid">
+          <div class="detail-item"><label>Reported By</label><p>Multiple setters</p></div>
+          <div class="detail-item"><label>Workaround</label><p>Wait for Aloware sync delay (no defined timeframe)</p></div>
+          <div class="detail-item"><label>Description</label><p>Calls made via Aloware dialer not appearing in HubSpot deal activity timeline after completion.</p></div>
+          <div class="detail-item"><label>RAG Answer</label><p class="rag-no">❌ No</p></div>
+        </div></div>
+      </div>
+      <div class="issue-card" data-priority="p1" data-rag="no">
+        <div class="issue-header" onclick="slackToggle(this)"><span class="priority-badge p1b">P1</span><span class="issue-title">Aloware Number Flagged as Spam</span><span class="freq-badge">High (6+ users affected)</span><span class="status-badge status-workaround">⚠️ Workaround Only</span><span class="chevron">▼</span></div>
+        <div class="issue-body"><div class="detail-grid">
+          <div class="detail-item"><label>Reported By</label><p>Multiple setters</p></div>
+          <div class="detail-item"><label>Workaround</label><p>Request new number from Arham (Aloware admin task)</p></div>
+          <div class="detail-item"><label>Description</label><p>Dialer number showing as "Spam Likely" to recipients, causing call rejection rates to spike. No internal SOP.</p></div>
+          <div class="detail-item"><label>RAG Answer</label><p class="rag-no">❌ No internal SOP</p></div>
+        </div></div>
+      </div>
+      <div class="issue-card" data-priority="p1" data-rag="no">
+        <div class="issue-header" onclick="slackToggle(this)"><span class="priority-badge p1b">P1</span><span class="issue-title">Power Automate License Expiry — MS Forms Flow Broken</span><span class="freq-badge">One confirmed incident (Mar 25, 2026)</span><span class="status-badge status-unknown">⚠️ Status Unknown</span><span class="chevron">▼</span></div>
+        <div class="issue-body"><div class="detail-grid">
+          <div class="detail-item"><label>Reported By</label><p>Arham</p></div>
+          <div class="detail-item"><label>Description</label><p>Wateen's Power Automate Premium license expired, breaking the MS Forms → HubSpot integration. No confirmed resolution.</p></div>
+          <div class="detail-item"><label>RAG Answer</label><p class="rag-no">❌ No</p></div>
+        </div></div>
+      </div>
+      <div class="issue-card" data-priority="p1" data-rag="no">
+        <div class="issue-header" onclick="slackToggle(this)"><span class="priority-badge p1b">P1</span><span class="issue-title">HubSpot Data Corruption After Imports</span><span class="freq-badge">Medium-High (every import cycle)</span><span class="status-badge status-unresolved">❌ Unresolved</span><span class="chevron">▼</span></div>
+        <div class="issue-body"><div class="detail-grid">
+          <div class="detail-item"><label>Reported By</label><p>JJ Gilmore, Arham</p></div>
+          <div class="detail-item"><label>Description</label><p>Wakely numbers disappearing post-import. TD name mismatches. Cell numbers changing or disappearing after bulk import.</p></div>
+          <div class="detail-item"><label>Workaround</label><p>Manual review and correction by Arham post-import</p></div>
+          <div class="detail-item"><label>RAG Answer</label><p class="rag-no">❌ No</p></div>
+        </div></div>
+      </div>
+      <div class="issue-card" data-priority="p1" data-rag="no">
+        <div class="issue-header" onclick="slackToggle(this)"><span class="priority-badge p1b">P1</span><span class="issue-title">Disqualified Leads Appearing in Active Setter Pipelines</span><span class="freq-badge">Medium-High (recurring after imports)</span><span class="status-badge status-unresolved">❌ Unresolved</span><span class="chevron">▼</span></div>
+        <div class="issue-body"><div class="detail-grid">
+          <div class="detail-item"><label>Reported By</label><p>JJ Gilmore (urgent — causes embarrassment on closer calls)</p></div>
+          <div class="detail-item"><label>Description</label><p>DQ'd leads (negative TIN scores) surfacing in setter lists and being called by reps.</p></div>
+          <div class="detail-item"><label>Workaround</label><p>Manual removal by Arham when flagged</p></div>
+          <div class="detail-item"><label>RAG Answer</label><p class="rag-no">❌ No</p></div>
+        </div></div>
+      </div>
+      <div class="issue-card" data-priority="p2" data-rag="no">
+        <div class="issue-header" onclick="slackToggle(this)"><span class="priority-badge p2b">P2</span><span class="issue-title">HubSpot Cannot Send Email from Deal Records</span><span class="freq-badge">Medium (5+ records)</span><span class="status-badge status-unresolved">❌ Unresolved</span><span class="chevron">▼</span></div>
+        <div class="issue-body"><div class="detail-grid">
+          <div class="detail-item"><label>Description</label><p>Outbound email fails from specific deal records even when previously functional. No consistent error message.</p></div>
+          <div class="detail-item"><label>RAG Answer</label><p class="rag-no">❌ No</p></div>
+        </div></div>
+      </div>
+      <div class="issue-card" data-priority="p2" data-rag="no">
+        <div class="issue-header" onclick="slackToggle(this)"><span class="priority-badge p2b">P2</span><span class="issue-title">Contact Disposition Red X — Cannot Select</span><span class="freq-badge">Intermittent</span><span class="status-badge status-unresolved">❌ Unresolved</span><span class="chevron">▼</span></div>
+        <div class="issue-body"><div class="detail-grid">
+          <div class="detail-item"><label>Description</label><p>After a call, the contact disposition field shows a red X and cannot be selected. Blocks post-call logging.</p></div>
+          <div class="detail-item"><label>RAG Answer</label><p class="rag-no">❌ No</p></div>
+        </div></div>
+      </div>
+      <div class="issue-card" data-priority="p2" data-rag="no">
+        <div class="issue-header" onclick="slackToggle(this)"><span class="priority-badge p2b">P2</span><span class="issue-title">Aloware Call Goes Directly to Disposition (No Ring / No VM)</span><span class="freq-badge">Recurring</span><span class="status-badge status-unresolved">❌ Unresolved</span><span class="chevron">▼</span></div>
+        <div class="issue-body"><div class="detail-grid">
+          <div class="detail-item"><label>Description</label><p>Call neither rings nor goes to voicemail — jumps straight to disposition screen. Recorded as abandoned call on HubSpot.</p></div>
+          <div class="detail-item"><label>RAG Answer</label><p class="rag-no">❌ No</p></div>
+        </div></div>
+      </div>
+      <div class="issue-card" data-priority="p2" data-rag="partial">
+        <div class="issue-header" onclick="slackToggle(this)"><span class="priority-badge p2b">P2</span><span class="issue-title">TD Mobile Validation Field Not Saving</span><span class="freq-badge">Ongoing</span><span class="status-badge status-unresolved">❌ Bug Unresolved</span><span class="chevron">▼</span></div>
+        <div class="issue-body"><div class="detail-grid">
+          <div class="detail-item"><label>Description</label><p>Field does not persist after marking bad numbers. Defeats the wrong-number automation.</p></div>
+          <div class="detail-item"><label>RAG Answer</label><p class="rag-partial">⚠️ Partial — guide covers correct usage, not the failure mode</p></div>
+        </div></div>
+      </div>
+    </div>
+
+    <div class="slack-section-title">Feature / Process Requests</div>
+    <table>
+      <thead><tr><th>Request</th><th>Requested By</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td>Zoom: alternate host for 5 team members</td><td>JJ</td><td>Unknown</td></tr>
+        <tr><td>Zoom: SMS activation</td><td>JJ</td><td>Unknown</td></tr>
+        <tr><td>Zoom: post-call transcript automation</td><td>JJ</td><td>Unknown</td></tr>
+        <tr><td>Dashboard: 2027 data addition</td><td>JJ</td><td>Unknown</td></tr>
+        <tr><td>Dashboard: LEAD-X2 field rename</td><td>JJ</td><td>Unknown</td></tr>
+        <tr><td>Dashboard: UAT → live publish process</td><td>JJ</td><td>Unknown</td></tr>
+        <tr><td>Closer Pipeline Sheet: No Show/Reschedule in wrong tab</td><td>JJ</td><td>Flagged only</td></tr>
+        <tr><td>Re-engagement list: soft-DQ leads from 2025</td><td>JJ</td><td>Flagged only</td></tr>
+        <tr><td>HubSpot timezone fix (MI/OH showing CST)</td><td>JJ</td><td>Flagged only</td></tr>
+        <tr><td>Humblefax: fax not going through (one record)</td><td>Setter</td><td>Flagged only</td></tr>
+        <tr><td>Booked meetings disappearing from HubSpot</td><td>Setter</td><td>Flagged only</td></tr>
+        <tr><td>HubSpot email already linked to another record</td><td>Setter</td><td>Flagged only</td></tr>
+      </tbody>
+    </table>
+
+    <div class="slack-section-title">Key People</div>
+    <div class="people-grid">
+      <div class="person-card"><div class="person-name">JJ Gilmore</div><div class="person-role">Team Lead / Operations Manager</div></div>
+      <div class="person-card"><div class="person-name">Muhammad Arham</div><div class="person-role">Technical Admin (HubSpot, Aloware, AWS, Zapier)</div></div>
+      <div class="person-card"><div class="person-name">Wateen</div><div class="person-role">Admin (MS Forms, Power Automate)</div></div>
+      <div class="person-card"><div class="person-name">Bhuvana</div><div class="person-role">Data Cleaning / Import Specialist</div></div>
+      <div class="person-card"><div class="person-name">Willie, Jackie, Tushar</div><div class="person-role">Closers (welcome email senders)</div></div>
+      <div class="person-card"><div class="person-name">Dr. Patel</div><div class="person-role">Client Principal</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════
+     PANEL 2: GUIDES KB
+════════════════════════════════════════════ -->
+<div class="tab-panel panel-guides" id="panel-guides">
+  <div class="header">
+    <h1>Asaar Medical — Guides Knowledge Base</h1>
+    <p>Compiled from 7 internal documents</p>
+    <div class="meta">
+      <span class="meta-item">7 Documents</span>
+      <span class="meta-item">11 Knowledge Sections</span>
+      <span class="meta-item">15 Documentation Gaps</span>
+      <span class="meta-item">Compiled June 2026</span>
+    </div>
+  </div>
+  <div class="kb-layout">
+    <div class="kb-sidebar">
+      <div class="kb-nav active" onclick="kbShow('docs',this)">📁 Document Inventory</div>
+      <div class="kb-nav" onclick="kbShow('process',this)">🔄 Sales Process</div>
+      <div class="kb-nav" onclick="kbShow('deals',this)">📋 Deal Rules &amp; Stages</div>
+      <div class="kb-nav" onclick="kbShow('dispositions',this)">📞 Dispositions</div>
+      <div class="kb-nav" onclick="kbShow('roles',this)">👥 Roles &amp; Permissions</div>
+      <div class="kb-nav" onclick="kbShow('mobile',this)">📱 Mobile Validation</div>
+      <div class="kb-nav" onclick="kbShow('contracts',this)">📄 Contracts</div>
+      <div class="kb-nav" onclick="kbShow('lifecycle',this)">🗺 Lifecycle Mapping</div>
+      <div class="kb-nav" onclick="kbShow('tabs',this)">🗂 Deal Tabs</div>
+      <div class="kb-nav" onclick="kbShow('dq',this)">🚫 Disqualified Deals</div>
+      <div class="kb-nav" onclick="kbShow('gaps',this)">⚠️ Documentation Gaps</div>
+    </div>
+    <div class="kb-main">
+      <div class="kb-section active" id="kb-docs">
+        <div class="kb-section-title">Document Inventory</div>
+        <div class="doc-grid">
+          <div class="doc-card"><div class="doc-name">ASAAR Process Overview</div><div class="doc-meta"><span class="quality-badge q-partial">⚠️ Brief</span></div><div class="doc-coverage">High-level happy path only</div></div>
+          <div class="doc-card"><div class="doc-name">Sales Flow (V1)</div><div class="doc-meta"><span class="quality-badge q-solid">✅ Good</span></div><div class="doc-coverage">Deal creation, roles, dispositions</div></div>
+          <div class="doc-card"><div class="doc-name">Sales Flow V2</div><div class="doc-meta"><span class="quality-badge q-solid">✅ Solid</span></div><div class="doc-coverage">Most detailed — pipeline, stages, automations</div></div>
+          <div class="doc-card"><div class="doc-name">User Guide (Original)</div><div class="doc-meta"><span class="quality-badge q-solid">✅ Good</span></div><div class="doc-coverage">HubSpot UI, deal tabs, call flow</div></div>
+          <div class="doc-card"><div class="doc-name">User Guide 1.0</div><div class="doc-meta"><span class="quality-badge q-solid">✅ Best UG</span></div><div class="doc-coverage">Updated disposition tables, mobile validation</div></div>
+          <div class="doc-card"><div class="doc-name">Contract Automations</div><div class="doc-meta"><span class="quality-badge q-partial">⚠️ Partial</span></div><div class="doc-coverage">Happy path only, no error handling</div></div>
+          <div class="doc-card"><div class="doc-name">HubSpot CRM &amp; Contract Updates</div><div class="doc-meta"><span class="quality-badge q-solid">✅ Most Complete</span></div><div class="doc-coverage">Full end-to-end with DocuSign field mapping</div></div>
+        </div>
+      </div>
+      <div class="kb-section" id="kb-process">
+        <div class="kb-section-title">End-to-End Sales Process</div>
+        <div class="kb-sub">Stage 1 — Lead Import &amp; Identification</div>
+        <p class="prose">Bhuvana receives Wakely/PowerBI Excel files, cleans and imports as HubSpot contacts. AWS Script 1 matches contacts to companies via TIN. AWS Script 2 flags primary Target Doctor based on: mobile phone presence → highest Potential Shared Savings → highest patient count. Manual TD override marks all others as "Other Doctor" (takes up to 5 minutes).</p>
+        <div class="kb-sub">Stage 2 — Setter Outreach</div>
+        <p class="prose">Office number deals → routed to VAs (Data Intake Specialists) → PSF playbook → Humblefax if needed → PSF Complete. Cell phone deals → routed to Setters → Aloware dialer → HubSpot Scheduler for appointment booking. Meeting booked → deal moved to Closed Won → auto-creates deal in Closer Pipeline.</p>
+        <div class="kb-sub">Stage 3 — Closer / Contract</div>
+        <p class="prose">Closer selects correct MS Form based on contract/lead type. Form submission → HubSpot Contract tab updated → Slack #bot-contract-updates notification. Closer verifies data in Contract tab vs. HubSpot Note. Set "Send Contract" = Yes → triggers DocuSign send. <strong>DO NOT send manually or directly from DocuSign.</strong></p>
+        <div class="kb-sub">Stage 4 — Signing &amp; Completion</div>
+        <p class="prose">Provider signs → HubSpot stage → "Contract Signed" → Zapier triggers 3 welcome emails (Willie, Jackie, Tushar via Outlook) → Dr. Patel signs → PDF downloaded from DocuSign → attached to HubSpot Deal and Company → lifecycle status updated → Slack + email confirmation.</p>
+      </div>
+      <div class="kb-section" id="kb-deals">
+        <div class="kb-section-title">Deal Rules &amp; Stages</div>
+        <div class="kb-sub">Deal Creation Rules</div>
+        <p class="prose">One active deal per company at a time in Setter Pipeline. Deal created only when: "Create deal in Setter's Pipeline" = Yes AND company has zero open deals.</p>
+        <p class="prose"><strong>Wakely thresholds (either condition):</strong><br>Option A: ≥50 patients, Risk Score ≥1.1, Shared Savings ≥$80,000<br>Option B: ≥100 patients, Shared Savings ≥$50,000 (any risk score)</p>
+        <div class="kb-sub">Pipeline Stages — Setter Pipeline</div>
+        <table class="stage-table"><thead><tr><th>Stage</th><th>How Deal Gets There</th></tr></thead>
+        <tbody>
+          <tr><td>Unassigned New Leads</td><td>Auto on deal creation</td></tr>
+          <tr><td>New Leads (Cellphone / Office)</td><td>Automation (currently OFF)</td></tr>
+          <tr><td>PSF Attempt</td><td>Manual by deal owner</td></tr>
+          <tr><td>PSF Complete</td><td>Auto after PSF sent</td></tr>
+          <tr><td>Direct Attempt (Cellphone/Office)</td><td>Manual</td></tr>
+          <tr><td>Appointment Booked</td><td>Auto when meeting logged</td></tr>
+          <tr><td>Disqualified</td><td>Manual — triggers mandatory disposition popup</td></tr>
+          <tr><td>Nurture / Nurture-Reassign</td><td>Manual — resets Activity Score to zero</td></tr>
+        </tbody></table>
+        <div class="kb-sub">Deal Value Criteria</div>
+        <table class="stage-table"><thead><tr><th>Potential Shared Savings</th><th>Deal Value</th></tr></thead>
+        <tbody>
+          <tr><td>&gt; $250,000</td><td>High Value</td></tr>
+          <tr><td>$100,000 – $250,000</td><td>Medium Value</td></tr>
+          <tr><td>&lt; $100,000</td><td>Low Value</td></tr>
+        </tbody></table>
+      </div>
+      <div class="kb-section" id="kb-dispositions">
+        <div class="kb-section-title">Call &amp; Contact Dispositions</div>
+        <table class="disp-table"><thead><tr><th>Old Outcome</th><th>New Standardized</th><th>Score Impact</th></tr></thead>
+        <tbody>
+          <tr><td>No Answer / Mailbox not set up</td><td>No Answer</td><td>0 pts (Call)</td></tr>
+          <tr><td>Left Voicemail</td><td>Left Voicemail</td><td>+100 pts</td></tr>
+          <tr><td>Left Live Message / Message with Receptionist</td><td>Left a Live Message</td><td>+100 pts</td></tr>
+          <tr><td>Busy / Fast Busy</td><td>Busy / Fast Busy Signal</td><td>+100 pts</td></tr>
+          <tr><td>Automated Office Message</td><td>Automated Office Message</td><td>0 pts</td></tr>
+          <tr><td>Wrong Number</td><td>Wrong Number</td><td>0 pts</td></tr>
+          <tr><td>Disconnected</td><td>Disconnected</td><td>0 pts</td></tr>
+          <tr><td>Connected / v2v-Interested</td><td>Connected Interested</td><td>+500 (Call) +50 (Contact)</td></tr>
+          <tr><td>v2v-Send More Info</td><td>Connected Interested, Send More Info</td><td>+500 +95</td></tr>
+          <tr><td>Not Interested</td><td>Connected Not Interested (Final)</td><td>+500 -100</td></tr>
+          <tr><td>Appointment Booked</td><td>Appointment Scheduled</td><td>+500 +100</td></tr>
+          <tr><td>DNC</td><td>Do Not Call (DNC)</td><td>-150 (Contact)</td></tr>
+          <tr><td>Retired / Sold Practice / Deceased</td><td>No Longer Practicing</td><td>-100 (Contact)</td></tr>
+          <tr><td>Low Patient Count / Low Savings</td><td>Not Qualified</td><td>-100 (Contact)</td></tr>
+        </tbody></table>
+      </div>
+      <div class="kb-section" id="kb-roles">
+        <div class="kb-section-title">Roles &amp; Permissions</div>
+        <table class="stage-table"><thead><tr><th>Role</th><th>Assigned As</th><th>Sees</th><th>Notifications</th></tr></thead>
+        <tbody>
+          <tr><td>Setter</td><td>Deal Owner (Setter Pipeline)</td><td>Own deals only</td><td>Reminders for calls, outcomes, stages</td></tr>
+          <tr><td>Closer</td><td>Deal Owner (Closer Pipeline)</td><td>Own deals only</td><td>Contract stage alerts</td></tr>
+          <tr><td>Data Intake Specialist</td><td>DIS field (not Deal Owner)</td><td>Own assigned deals</td><td>New leads, PSF stage alerts</td></tr>
+          <tr><td>Manager</td><td>N/A</td><td>All deals</td><td>Stalled deals (7+ days), stage mismatches</td></tr>
+        </tbody></table>
+      </div>
+      <div class="kb-section" id="kb-mobile">
+        <div class="kb-section-title">Mobile Validation &amp; Wrong Numbers</div>
+        <p class="prose">When a setter calls a wrong or disconnected number:</p>
+        <ol style="font-size:13px;color:#334155;line-height:2;margin:12px 0 12px 20px">
+          <li>Mark "TD: Mobile Validation" as: <code>Wrong Number</code> / <code>Disconnected</code> / <code>Family Member</code></li>
+          <li>Popup appears — select which number is wrong: <code>TD Cell</code> / <code>Office Numbers</code> / <code>Fax Number</code></li>
+          <li>System clears the number, moves it to <code>z_old_numbers</code> field, resets validation field</li>
+        </ol>
+        <div class="warn-box">⚠️ Known Bug: If the field fails to save, this automation does not trigger. No fix is currently documented. Escalate to Muhammad Arham.</div>
+      </div>
+      <div class="kb-section" id="kb-contracts">
+        <div class="kb-section-title">Contract Types &amp; Automation</div>
+        <div class="kb-sub">Automated MS Form Contracts</div>
+        <p style="margin-bottom:8px">
+          <span class="ctype">ASAAR PY27 LEAD</span><span class="ctype">ASAAR PY27 MSSP</span><span class="ctype">PPIPA PY27 LEAD</span><span class="ctype">MSMP PY27 LEAD</span><span class="ctype">TARGET HEALTH PY27 LEAD</span><span class="ctype">SIGMD PY27 LEAD</span>
+        </p>
+        <div class="kb-sub">Manual Attach File Contracts</div>
+        <p style="margin-bottom:16px">
+          <span class="mtype">CCNC PY27 LEAD</span><span class="mtype">TARGET HEALTH PY27 MSSP</span><span class="mtype">SIGMD PY27 MSSP</span><span class="mtype">ATLAS PY27 MSSP</span><span class="mtype">CCNC PY27 MSSP</span>
+        </p>
+        <div class="warn-box">🚨 CRITICAL: Never send contracts manually from outside HubSpot or directly from DocuSign. To resend: contact Bhuvana/CBS to void old contract and clear HubSpot fields first.</div>
+      </div>
+      <div class="kb-section" id="kb-lifecycle">
+        <div class="kb-section-title">Lifecycle Stage → Deal Stage Mapping</div>
+        <table class="stage-table"><thead><tr><th>Deal Stage</th><th>Lifecycle Stage</th></tr></thead>
+        <tbody>
+          <tr><td>Unassigned New Leads</td><td>Pending Outreach</td></tr>
+          <tr><td>PSF Attempt</td><td>Pre-Set Form Attempting</td></tr>
+          <tr><td>PSF Complete</td><td>Pre-Set Form Complete</td></tr>
+          <tr><td>Direct Attempt</td><td>Direct Call Attempting</td></tr>
+          <tr><td>Appointment Booked</td><td>Appointment Booked</td></tr>
+          <tr><td>Disqualified</td><td>Disqualified</td></tr>
+          <tr><td>Nurture - Reassign</td><td>Nurture</td></tr>
+        </tbody></table>
+      </div>
+      <div class="kb-section" id="kb-tabs">
+        <div class="kb-section-title">HubSpot Deal Tab Order</div>
+        <p class="prose">Mandatory order for both pipelines. Old users must add manually in this exact sequence:</p>
+        <ol style="font-size:13px;color:#334155;line-height:2.2;margin:12px 0 12px 20px">
+          <li>High Priority (2.0)</li><li>Hot Leads (2.0)</li><li>Call Back (2.0)</li><li>Send Email (2.0)</li>
+          <li>PSF Complete - Hot (2.0)</li><li>PSF Complete - All (2.0)</li><li>Medium Priority (2.0)</li>
+          <li>Warm Leads (2.0)</li><li>Low Priority (2.0)</li><li>New Cellphones (2.0)</li>
+          <li>New Office (2.0)</li><li>Cold Leads (2.0)</li><li>ACO Member (2.0)</li><li>All Deals (2.0)</li>
+        </ol>
+      </div>
+      <div class="kb-section" id="kb-dq">
+        <div class="kb-section-title">Disqualified Deal Dispositions</div>
+        <p class="prose">When moving a deal to Disqualified, a mandatory popup requires selecting a disposition:</p>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:12px">
+          <span class="ctype">Retired/Retiring</span><span class="ctype">Sold Practice</span><span class="ctype">Never Interested - DNC</span><span class="ctype">Deceased</span><span class="ctype">Low Patient Count</span><span class="ctype">Low Shared Savings</span><span class="ctype">Post-Acute Care Patients Only</span><span class="ctype">ACO Dissolution</span><span class="ctype">NI - New ACO Enrollee</span><span class="ctype">NI - Possible Interest Next Cycle</span><span class="ctype">NI - At the Moment Call Back</span><span class="ctype">Employed</span><span class="ctype">Contract WON - PY2026</span><span class="ctype">2024 Deals Lost</span><span class="ctype">Member of ASAAR Medical</span><span class="ctype">Not Qualified (Reach)</span><span class="ctype">Other</span>
+        </div>
+      </div>
+      <div class="kb-section" id="kb-gaps">
+        <div class="kb-section-title">Documentation Gaps</div>
+        <p class="prose" style="margin-bottom:16px">The following topics are undocumented or insufficiently documented. These need guides created.</p>
+        <div class="gap-card"><span class="p-badge p0b">P0</span><span class="gap-title">Contract automation error recovery (wrong name, wrong send, how to stop DocuSign)</span></div>
+        <div class="gap-card"><span class="p-badge p1b">P1</span><span class="gap-title">Aloware call logging failure SOP</span></div>
+        <div class="gap-card"><span class="p-badge p1b">P1</span><span class="gap-title">Aloware spam number — how to request new number + prevention</span></div>
+        <div class="gap-card"><span class="p-badge p1b">P1</span><span class="gap-title">Post-import data QA checklist</span></div>
+        <div class="gap-card"><span class="p-badge p1b">P1</span><span class="gap-title">DQ'd lead exclusion from import filter</span></div>
+        <div class="gap-card"><span class="p-badge p1b">P1</span><span class="gap-title">Power Automate license monitoring + renewal SOP</span></div>
+        <div class="gap-card"><span class="p-badge p2b">P2</span><span class="gap-title">HubSpot email send failure — root cause + fix</span></div>
+        <div class="gap-card"><span class="p-badge p2b">P2</span><span class="gap-title">Contact disposition red X error — workaround</span></div>
+        <div class="gap-card"><span class="p-badge p2b">P2</span><span class="gap-title">Aloware direct-to-disposition bug — workaround</span></div>
+        <div class="gap-card"><span class="p-badge p2b">P2</span><span class="gap-title">Zapier admin approval email routing protocol</span></div>
+        <div class="gap-card"><span class="p-badge p2b">P2</span><span class="gap-title">Lead Score criteria (section header in User Guide — content blank)</span></div>
+        <div class="gap-card"><span class="p-badge p2b">P2</span><span class="gap-title">Failed fax auto-retry setup guide (Zapier — mentioned but not documented)</span></div>
+        <div class="gap-card"><span class="p-badge p2b">P2</span><span class="gap-title">Dashboard homepage setup (screenshots referenced but missing)</span></div>
+        <div class="gap-card"><span class="p-badge p3b">P3</span><span class="gap-title">Nurture reassignment 24hr rule — what team members see/experience</span></div>
+        <div class="gap-card"><span class="p-badge p3b">P3</span><span class="gap-title">Activity score impact on deal routing — practical guide</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════
+     PANEL 3: CLICKUP AUDIT
+════════════════════════════════════════════ -->
+<div class="tab-panel panel-cu" id="panel-cu">
+  <div class="header">
+    <h1>Asaar Medical — ClickUp Audit (Completed)</h1>
+    <p>ASAAR Medical workspace read-only audit · Cross-checked June 3, 2026</p>
+    <div class="meta">
+      <span class="meta-item">Space: ASAAR Medical (ID: 90182186617)</span>
+      <span class="meta-item">5 Lists scanned</span>
+      <span class="meta-item">183+ tasks read</span>
+      <span class="meta-item">Read-only · No changes made</span>
+    </div>
+  </div>
+  <div class="audit-complete">✅ <strong>Audit complete.</strong> All 25 pre-built tasks cross-checked against live ClickUp data.</div>
+  <div class="content">
+    <div class="summary-row">
+      <div class="summary-card"><div class="summary-num" style="color:#16a34a">5</div><div class="summary-label">✅ Tracked / Done</div></div>
+      <div class="summary-card"><div class="summary-num" style="color:#d97706">6</div><div class="summary-label">⚠️ Partial / Stale</div></div>
+      <div class="summary-card"><div class="summary-num" style="color:#2563eb">14</div><div class="summary-label">🆕 Never Created</div></div>
+      <div class="summary-card"><div class="summary-num" style="color:#9d174d">1</div><div class="summary-label">❌ Not Required</div></div>
+    </div>
+    <div class="filter-row">
+      <button class="filter-btn active" onclick="cuFilter('all',this)">All (25)</button>
+      <button class="filter-btn" onclick="cuFilter('tracked',this)">✅ Tracked</button>
+      <button class="filter-btn" onclick="cuFilter('partial',this)">⚠️ Partial</button>
+      <button class="filter-btn" onclick="cuFilter('new',this)">🆕 Never Created</button>
+      <button class="filter-btn" onclick="cuFilter('notreq',this)">❌ Not Required</button>
+      <button class="filter-btn" onclick="cuFilter('p0',this)">P0 Critical</button>
+      <button class="filter-btn" onclick="cuFilter('p1',this)">P1 High</button>
+    </div>
+
+    <div class="cu-sep">🔴 P0 — Critical</div>
+    <div class="task-card" data-filter="partial p0"><span class="task-num">#1</span><span class="p-badge p0b" style="margin-top:2px;flex-shrink:0">P0</span>
+      <div class="task-body"><div class="task-title">Contract Automation Error Recovery SOP</div>
+      <div class="task-meta"><span class="list-tag">Data Hub</span><span class="au-status s-stale">⚠️ Partially tracked</span><a href="https://app.clickup.com/t/86exqnqzx" target="_blank" class="cu-link">View in ClickUp</a></div>
+      <div class="fnote yellow">Found: "Create user guide for all the contract automations." — status: <strong>implementation</strong>. The specific P0 error recovery SOP for the May 22 Dr. Boun incident is NOT captured as a separate task.</div></div>
+    </div>
+    <div class="task-card" data-filter="new p0"><span class="task-num">#2</span><span class="p-badge p0b" style="margin-top:2px;flex-shrink:0">P0</span>
+      <div class="task-body"><div class="task-title">Contract Automation — Root Cause Investigation</div>
+      <div class="task-meta"><span class="list-tag">Not assigned</span><span class="au-status s-new">🆕 Never created</span></div>
+      <div class="fnote blue">The specific root cause investigation task (wrong-name / wrong-provider from May 22) does not exist. Related task about welcome email firing 3x exists but is different.</div></div>
+    </div>
+
+    <div class="cu-sep">🟠 P1 — High Priority</div>
+    <div class="task-card" data-filter="tracked p1"><span class="task-num">#3</span><span class="p-badge p1b" style="margin-top:2px;flex-shrink:0">P1</span>
+      <div class="task-body"><div class="task-title">Aloware Call Logging Failure — Fix &amp; SOP</div>
+      <div class="task-meta"><span class="list-tag">HubSpot Support ASAAR</span><span class="au-status s-tracked">✅ Tracked — open</span><a href="https://app.clickup.com/t/86extvkc0" target="_blank" class="cu-link">View in ClickUp</a></div>
+      <div class="fnote green">"Alowere Calls Not Logging in Hubspot" — status: <strong>client review</strong>. Assigned: Talha Tariq. Active and in review.</div></div>
+    </div>
+    <div class="task-card" data-filter="new p1"><span class="task-num">#4</span><span class="p-badge p1b" style="margin-top:2px;flex-shrink:0">P1</span>
+      <div class="task-body"><div class="task-title">Aloware Spam Number — Prevention Protocol &amp; SOP</div>
+      <div class="task-meta"><span class="list-tag">Not assigned</span><span class="au-status s-new">🆕 Never created</span></div>
+      <div class="fnote blue">One-off individual number assignment tasks exist (closed) but no prevention protocol or SOP. The recurring spam issue is not systematically tracked.</div></div>
+    </div>
+    <div class="task-card" data-filter="new p1"><span class="task-num">#5</span><span class="p-badge p1b" style="margin-top:2px;flex-shrink:0">P1</span>
+      <div class="task-body"><div class="task-title">Power Automate License Monitoring &amp; Renewal SOP</div>
+      <div class="task-meta"><span class="list-tag">Not assigned</span><span class="au-status s-new">🆕 Never created</span></div>
+      <div class="fnote blue">No task found. The March 25 license expiry incident was never tracked. No SOP exists.</div></div>
+    </div>
+    <div class="task-card" data-filter="new p1"><span class="task-num">#6</span><span class="p-badge p1b" style="margin-top:2px;flex-shrink:0">P1</span>
+      <div class="task-body"><div class="task-title">Post-Import Data QA Checklist</div>
+      <div class="task-meta"><span class="list-tag">Not assigned</span><span class="au-status s-new">🆕 Never created</span></div>
+      <div class="fnote blue">Multiple one-off data cleanup tasks exist (all closed) but no systematic pre/post-import QA checklist or SOP.</div></div>
+    </div>
+    <div class="task-card" data-filter="partial p1"><span class="task-num">#7</span><span class="p-badge p1b" style="margin-top:2px;flex-shrink:0">P1</span>
+      <div class="task-body"><div class="task-title">DQ'd Lead Exclusion from Import Filter</div>
+      <div class="task-meta"><span class="list-tag">HubSpot Support ASAAR</span><span class="au-status s-stale">⚠️ Related tasks closed</span><a href="https://app.clickup.com/t/86ew4u0fe" target="_blank" class="cu-link">View in ClickUp</a></div>
+      <div class="fnote yellow">Related tasks closed/implemented but the specific issue of DQ'd leads reappearing after imports has no dedicated open task.</div></div>
+    </div>
+
+    <div class="cu-sep">🟡 P2 — Medium Priority</div>
+    <div class="task-card" data-filter="new"><span class="task-num">#8</span><span class="p-badge p2b" style="margin-top:2px;flex-shrink:0">P2</span>
+      <div class="task-body"><div class="task-title">HubSpot Email Send Failure — Root Cause</div>
+      <div class="task-meta"><span class="list-tag">Not assigned</span><span class="au-status s-new">🆕 Never created</span></div>
+      <div class="fnote blue">Never formally tracked in ClickUp.</div></div>
+    </div>
+    <div class="task-card" data-filter="new"><span class="task-num">#9</span><span class="p-badge p2b" style="margin-top:2px;flex-shrink:0">P2</span>
+      <div class="task-body"><div class="task-title">Contact Disposition Red X Bug — Workaround &amp; Fix</div>
+      <div class="task-meta"><span class="list-tag">Not assigned</span><span class="au-status s-new">🆕 Never created</span></div>
+      <div class="fnote blue">Reported in Slack only, never converted to a ClickUp task.</div></div>
+    </div>
+    <div class="task-card" data-filter="new"><span class="task-num">#10</span><span class="p-badge p2b" style="margin-top:2px;flex-shrink:0">P2</span>
+      <div class="task-body"><div class="task-title">Aloware Direct-to-Disposition Bug</div>
+      <div class="task-meta"><span class="list-tag">Not assigned</span><span class="au-status s-new">🆕 Never created</span></div>
+      <div class="fnote blue">Never tracked in ClickUp.</div></div>
+    </div>
+    <div class="task-card" data-filter="partial"><span class="task-num">#11</span><span class="p-badge p2b" style="margin-top:2px;flex-shrink:0">P2</span>
+      <div class="task-body"><div class="task-title">Zapier Admin Approval Email Protocol</div>
+      <div class="task-meta"><span class="list-tag">HubSpot Support ASAAR</span><span class="au-status s-stale">⚠️ Workaround implemented</span><a href="https://app.clickup.com/t/86exeb760" target="_blank" class="cu-link">View in ClickUp</a></div>
+      <div class="fnote yellow">Zapier CC workaround built (status: done). But a formal protocol to prevent admin/OAuth emails reaching Dr. Patel has not been documented.</div></div>
+    </div>
+    <div class="task-card" data-filter="partial"><span class="task-num">#12</span><span class="p-badge p2b" style="margin-top:2px;flex-shrink:0">P2</span>
+      <div class="task-body"><div class="task-title">TD Mobile Validation Field Not Saving — Bug</div>
+      <div class="task-meta"><span class="list-tag">Data Hub</span><span class="au-status s-stale">⚠️ Guide done, bug untracked</span><a href="https://app.clickup.com/t/86exqnpdv" target="_blank" class="cu-link">Guide task</a></div>
+      <div class="fnote yellow">User guide written but doesn't cover the failure mode. Specific field-save bug has no task.</div></div>
+    </div>
+    <div class="task-card" data-filter="tracked"><span class="task-num">#13</span><span class="p-badge p2b" style="margin-top:2px;flex-shrink:0">P2</span>
+      <div class="task-body"><div class="task-title">Failed Fax Auto-Retry Setup (Zapier)</div>
+      <div class="task-meta"><span class="list-tag">Data Hub</span><span class="au-status s-impl">✅ Already built</span><a href="https://app.clickup.com/t/86evrnvqn" target="_blank" class="cu-link">View in ClickUp</a></div>
+      <div class="fnote green">"Failed Fax Check with Retry" — status: closed/implemented. Built as part of AWS custom integration.</div></div>
+    </div>
+    <div class="task-card" data-filter="new"><span class="task-num">#14</span><span class="p-badge p2b" style="margin-top:2px;flex-shrink:0">P2</span>
+      <div class="task-body"><div class="task-title">Dashboard Homepage Setup Guide (Missing Screenshots)</div>
+      <div class="task-meta"><span class="list-tag">Not assigned</span><span class="au-status s-new">🆕 Never created</span></div>
+      <div class="fnote blue">Never created. Referenced screenshots in guides are missing.</div></div>
+    </div>
+    <div class="task-card" data-filter="new"><span class="task-num">#15</span><span class="p-badge p2b" style="margin-top:2px;flex-shrink:0">P2</span>
+      <div class="task-body"><div class="task-title">HubSpot Timezone Fix (MI/OH showing as CST)</div>
+      <div class="task-meta"><span class="list-tag">Not assigned</span><span class="au-status s-new">🆕 Never created</span></div>
+      <div class="fnote blue">Task timezone fix (closed) is different — the state timezone mapping issue was never tracked.</div></div>
+    </div>
+    <div class="task-card" data-filter="notreq"><span class="task-num">#16</span><span class="p-badge p2b" style="margin-top:2px;flex-shrink:0">P2</span>
+      <div class="task-body"><div class="task-title">Lead Score Criteria — Complete the Guide Section</div>
+      <div class="task-meta"><span class="list-tag">HubSpot Support ASAAR</span><span class="au-status s-notreq">❌ Marked Not Required</span><a href="https://app.clickup.com/t/86ex35pa5" target="_blank" class="cu-link">View in ClickUp</a></div>
+      <div class="fnote red">"Lead Scoring Criteria for Group Numbers" — explicitly de-prioritized by Arham. User Guide section remains empty.</div></div>
+    </div>
+
+    <div class="cu-sep">🔵 P3 — Low Priority / Feature Requests</div>
+    <div class="task-card" data-filter="tracked"><span class="task-num">#17–19</span><span class="p-badge p3b" style="margin-top:2px;flex-shrink:0">P3</span>
+      <div class="task-body"><div class="task-title">Zoom: Alternate Host, SMS Activation, Post-Call Transcript</div>
+      <div class="task-meta"><span class="list-tag">HubSpot Support ASAAR</span><span class="au-status s-impl">✅ Already implemented</span><a href="https://app.clickup.com/t/86ex4vxbh" target="_blank" class="cu-link">View in ClickUp</a></div>
+      <div class="fnote green">"Zoom Admin Access &amp; Call Automation Setup" — closed/implemented. All three Zoom requests handled.</div></div>
+    </div>
+    <div class="task-card" data-filter="partial"><span class="task-num">#20</span><span class="p-badge p3b" style="margin-top:2px;flex-shrink:0">P3</span>
+      <div class="task-body"><div class="task-title">Closer Pipeline Sheet: No Show/Reschedule Tab Fix</div>
+      <div class="task-meta"><span class="list-tag">Data Hub</span><span class="au-status s-stale">⚠️ Related task closed</span><a href="https://app.clickup.com/t/86exbfmna" target="_blank" class="cu-link">View in ClickUp</a></div>
+      <div class="fnote yellow">Related tasks closed. No Show/Reschedule routing to wrong tab may be fixed but was never explicitly captured.</div></div>
+    </div>
+    <div class="task-card" data-filter="new"><span class="task-num">#21</span><span class="p-badge p3b" style="margin-top:2px;flex-shrink:0">P3</span>
+      <div class="task-body"><div class="task-title">Re-engagement List: Soft-DQ Leads from 2025</div>
+      <div class="task-meta"><span class="list-tag">Not assigned</span><span class="au-status s-new">🆕 Never created</span></div>
+      <div class="fnote blue">Requested by JJ but never formalized in ClickUp.</div></div>
+    </div>
+    <div class="task-card" data-filter="tracked"><span class="task-num">#22</span><span class="p-badge p3b" style="margin-top:2px;flex-shrink:0">P3</span>
+      <div class="task-body"><div class="task-title">Dashboard: 2027 Data Addition</div>
+      <div class="task-meta"><span class="list-tag">HubSpot Support ASAAR</span><span class="au-status s-tracked">✅ Tracked — open</span><a href="https://app.clickup.com/t/86extndat" target="_blank" class="cu-link">View in ClickUp</a></div>
+      <div class="fnote green">"Import 2027 Data" — status: waiting on client. Due ~June 2026.</div></div>
+    </div>
+    <div class="task-card" data-filter="new"><span class="task-num">#23</span><span class="p-badge p3b" style="margin-top:2px;flex-shrink:0">P3</span>
+      <div class="task-body"><div class="task-title">Dashboard: LEAD-X2 Field Rename</div>
+      <div class="task-meta"><span class="list-tag">Not assigned</span><span class="au-status s-new">🆕 Never created</span></div>
+      <div class="fnote blue">Never formally tracked.</div></div>
+    </div>
+    <div class="task-card" data-filter="partial"><span class="task-num">#24</span><span class="p-badge p3b" style="margin-top:2px;flex-shrink:0">P3</span>
+      <div class="task-body"><div class="task-title">Booked Meetings Disappearing from HubSpot</div>
+      <div class="task-meta"><span class="list-tag">HubSpot Support ASAAR</span><span class="au-status s-stale">⚠️ Related task closed</span><a href="https://app.clickup.com/t/86ex3nv0t" target="_blank" class="cu-link">View in ClickUp</a></div>
+      <div class="fnote yellow">"Check Hubspot Meeting Invitation Update Issue" — closed. May not fully cover the post-date disappearance issue.</div></div>
+    </div>
+    <div class="task-card" data-filter="new"><span class="task-num">#25</span><span class="p-badge p3b" style="margin-top:2px;flex-shrink:0">P3</span>
+      <div class="task-body"><div class="task-title">HubSpot Email Already Linked to Another Record</div>
+      <div class="task-meta"><span class="list-tag">Not assigned</span><span class="au-status s-new">🆕 Never created</span></div>
+      <div class="fnote blue">Reported in Slack only, never tracked in ClickUp.</div></div>
+    </div>
+
+    <div class="cu-sep">🔍 Additional Findings from ClickUp</div>
+    <div class="extra-sec">
+      <div class="extra-title">Open Tasks Not in Pre-built List (Action Needed)</div>
+      <div class="extra-item"><span class="au-status s-tracked" style="min-width:fit-content;white-space:nowrap">to-do</span><div><strong>Claude Integration</strong> — HubSpot Support ASAAR · Assigned: Umair + Arham · <a href="https://app.clickup.com/t/86exu7emf" target="_blank" class="cu-link">View</a><br><span style="font-size:12px;color:#64748b">This IS the AI bot we're building. Tracked but not linked to any specific phase plan.</span></div></div>
+      <div class="extra-item"><span class="au-status s-tracked" style="min-width:fit-content;white-space:nowrap">to-do</span><div><strong>Verify all contract templates in DocuSign</strong> — Data Hub · Assigned: Arham · <a href="https://app.clickup.com/t/86exup2hr" target="_blank" class="cu-link">View</a><br><span style="font-size:12px;color:#64748b">Pre-req to re-enabling contract automation. P0 blocker.</span></div></div>
+      <div class="extra-item"><span class="au-status s-stale" style="min-width:fit-content;white-space:nowrap">implementation</span><div><strong>Welcome email triggering 3 times for same email</strong> — Data Hub · Assigned: Wateen + Arham · <a href="https://app.clickup.com/t/86exqnnmj" target="_blank" class="cu-link">View</a></div></div>
+    </div>
+    <div class="extra-sec">
+      <div class="extra-title">Actual Space Structure vs. Proposed</div>
+      <table><thead><tr><th>List Name</th><th>Exists?</th><th>Notes</th></tr></thead>
+      <tbody>
+        <tr><td>HubSpot Support ASAAR</td><td><span class="chip-ok">✅ EXISTS</span></td><td>100+ tasks — primary support list</td></tr>
+        <tr><td>Data Support</td><td><span class="chip-ok">✅ EXISTS</span></td><td>19 tasks — data import &amp; cleanup</td></tr>
+        <tr><td>Provider Relations</td><td><span class="chip-ok">✅ EXISTS</span></td><td>3 tasks — contract setup work</td></tr>
+        <tr><td>Data Hub</td><td><span class="chip-ok">✅ EXISTS</span></td><td>61 tasks — AWS/dashboard/automation build</td></tr>
+        <tr><td>Designing and Editing</td><td><span class="chip-ok">✅ EXISTS</span></td><td>1 task</td></tr>
+        <tr><td>Aloware &amp; Dialer (proposed)</td><td><span class="chip-no">❌ MISSING</span></td><td>Aloware tasks live in HubSpot Support ASAAR</td></tr>
+        <tr><td>Automations (proposed)</td><td><span class="chip-no">❌ MISSING</span></td><td>Split across Data Hub and HubSpot Support</td></tr>
+        <tr><td>Documentation Folder (proposed)</td><td><span class="chip-no">❌ MISSING</span></td><td>No documentation folder structure exists</td></tr>
+      </tbody></table>
+    </div>
+    <div class="extra-sec">
+      <div class="extra-title">Key People Found in Workspace</div>
+      <table><thead><tr><th>Name</th><th>ClickUp ID</th><th>Role (observed)</th></tr></thead>
+      <tbody>
+        <tr><td>Muhammad Arham</td><td>54050752</td><td>Primary technical admin — assignee on most tasks</td></tr>
+        <tr><td>Wateen Afzal</td><td>3389465</td><td>AWS/Zapier/MS Forms automation specialist</td></tr>
+        <tr><td>Talha Tariq</td><td>78004182</td><td>Support &amp; implementation work</td></tr>
+        <tr><td>Umair Habib</td><td>8751183</td><td>Project owner</td></tr>
+        <tr><td>M. Uzair</td><td>224597023</td><td>Data cleanup &amp; processing</td></tr>
+      </tbody></table>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════
+     PANEL 4: RAG DATASET
+════════════════════════════════════════════ -->
+<div class="tab-panel panel-rag" id="panel-rag">
+  <div class="header">
+    <h1>Asaar Medical — RAG Dataset Q&amp;A Pairs</h1>
+    <p>Ready for embedding into vector store</p>
+    <div class="meta">
+      <span class="meta-item">30 Q&amp;A Pairs</span>
+      <span class="meta-item">9 Sections</span>
+      <span class="meta-item">Source: 7 Guides + Slack History</span>
+      <span class="meta-item">Compiled June 2026</span>
+    </div>
+  </div>
+  <div class="rag-inner">
+    <div class="search-bar"><input type="text" id="rag-search" placeholder="Search questions..." oninput="ragSearch()"></div>
+    <div class="section-tabs">
+      <button class="tab-btn active" onclick="ragFilter('all',this)">All (30)</button>
+      <button class="tab-btn" onclick="ragFilter('process',this)">Process</button>
+      <button class="tab-btn" onclick="ragFilter('stages',this)">Stages</button>
+      <button class="tab-btn" onclick="ragFilter('dispositions',this)">Dispositions</button>
+      <button class="tab-btn" onclick="ragFilter('scoring',this)">Scoring</button>
+      <button class="tab-btn" onclick="ragFilter('roles',this)">Roles</button>
+      <button class="tab-btn" onclick="ragFilter('mobile',this)">Mobile Validation</button>
+      <button class="tab-btn" onclick="ragFilter('dq',this)">Disqualified</button>
+      <button class="tab-btn" onclick="ragFilter('contracts',this)">Contracts</button>
+      <button class="tab-btn" onclick="ragFilter('escalate',this)">🔴 Escalate</button>
+    </div>
+    <div id="rag-list">
+      <div class="qa-card" data-section="process" data-text="end-to-end sales process asaar medical wakely hubspot"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-process">Process</span><span class="qa-q">What is the end-to-end sales process for Asaar Medical?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">Raw provider data is received from Wakely/PowerBI, cleaned by Bhuvana, and imported into HubSpot as contacts. Two AWS automations run: the first associates contacts with companies via TIN, the second selects the Target Doctor. Deals are created in the Setter Pipeline. VAs handle office-number deals via the PSF playbook and Humblefax. Setters call cell-number deals via Aloware and book appointments using the HubSpot Scheduler. When an appointment is booked, the setter deal closes and a new deal is created in the Closer Pipeline. The Closer submits an MS Form, verifies data in HubSpot, sets "Send Contract" = Yes to trigger DocuSign. Provider signs → welcome emails auto-sent. Dr. Patel signs → contract completed.</p><p class="qa-src">Source: Process Overview, Sales Flow V2, HubSpot CRM Guide</p></div></div>
+      <div class="qa-card" data-section="process" data-text="new deals wakely thresholds option a option b"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-process">Process</span><span class="qa-q">How are new deals created and what are the Wakely thresholds?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">A deal is created when a company meets either: (Option A) ≥50 patients, Risk Score ≥1.1, Shared Savings ≥$80,000 — or — (Option B) ≥100 patients, Shared Savings ≥$50,000 (any risk score). The field "Create deal in Setter's Pipeline" must be Yes and the company must have zero open deals. All new deals land in "Unassigned New Leads".</p><p class="qa-src">Source: Sales Flow V2</p></div></div>
+      <div class="qa-card" data-section="process" data-text="company multiple deals duplicate prevention"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-process">Process</span><span class="qa-q">Can a company have more than one active deal at a time?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">No. Each company can only have one open deal in the Setter Pipeline at a time. A new deal will not be created if an open deal already exists for that company.</p><p class="qa-src">Source: Sales Flow V2</p></div></div>
+      <div class="qa-card" data-section="process" data-text="target doctor selected priority mobile shared savings"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-process">Process</span><span class="qa-q">How is the Target Doctor selected?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">The AWS automation selects the Target Doctor using this priority order: (1) If one contact has a mobile phone, they become TD. (2) If multiple have mobiles, the one with highest Potential Shared Savings is chosen. (3) If still tied, the one with the highest patient count. (4) If no mobile exists, the contact with an office phone and highest Shared Savings. Manual override marks all others in same company as "Other Doctor" (takes up to 5 minutes).</p><p class="qa-src">Source: Sales Flow V2, HubSpot CRM Guide</p></div></div>
+      <div class="qa-card" data-section="process" data-text="closed won setter pipeline closer pipeline auto create"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-process">Process</span><span class="qa-q">What happens when a deal is moved to Closed Won in the Setter Pipeline?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">Moving a Setter deal to Closed Won automatically creates a new deal in the "0a. Closer - ACO REACH" Closer Pipeline and assigns it to a Closer for contract management.</p><p class="qa-src">Source: HubSpot CRM Guide</p></div></div>
+
+      <div class="qa-card" data-section="stages" data-text="deal tab order hubspot setter closer pipeline"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-stages">Stages</span><span class="qa-q">What is the correct deal tab order in HubSpot for both pipelines?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">High Priority (2.0) → Hot Leads (2.0) → Call Back (2.0) → Send Email (2.0) → PSF Complete - Hot (2.0) → PSF Complete - All (2.0) → Medium Priority (2.0) → Warm Leads (2.0) → Low Priority (2.0) → New Cellphones (2.0) → New Office (2.0) → Cold Leads (2.0) → ACO Member (2.0) → All Deals (2.0). Old users must manually add these tabs in this exact order.</p><p class="qa-src">Source: User Guide 1.0, HubSpot CRM Guide</p></div></div>
+      <div class="qa-card" data-section="stages" data-text="setter closer pipeline which one to use 1a 0a"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-stages">Stages</span><span class="qa-q">Which pipeline should setters use and which should closers use?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">Setters use "1a General - ACO REACH". Closers use "0a. Closer - ACO REACH". Make sure the correct pipeline is selected at the top-left of the Deals window.</p><p class="qa-src">Source: User Guide (Original)</p></div></div>
+      <div class="qa-card" data-section="stages" data-text="psf complete stage pre-set form sent"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-stages">Stages</span><span class="qa-q">What is the PSF Complete stage and how does a deal get there?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">PSF Complete means the Pre-Set Form has been sent and confirmed. The deal moves to this stage automatically after the PSF is sent via the playbook — no manual movement required.</p><p class="qa-src">Source: Sales Flow V2</p></div></div>
+      <div class="qa-card" data-section="stages" data-text="nurture reassign stage activity score reset zero"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-stages">Stages</span><span class="qa-q">What does the Nurture - Reassign stage do?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">When a deal is moved to Nurture - Reassign, its Activity Score is automatically reset to zero. The deal can then be reassigned to a new Setter. Managers are notified.</p><p class="qa-src">Source: Sales Flow V2, User Guide 1.0</p></div></div>
+      <div class="qa-card" data-section="stages" data-text="add deal tabs existing user manually how to"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-stages">Stages</span><span class="qa-q">How do I add the HubSpot deal tabs if I am an existing user?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">Old/existing users must manually add the new deal tabs in this exact sequence: High Priority (2.0), Hot Leads (2.0), Call Back (2.0), Send Email (2.0), PSF Complete - Hot (2.0), PSF Complete - All (2.0), Medium Priority (2.0), Warm Leads (2.0), Low Priority (2.0), New Cellphones (2.0), New Office (2.0), Cold Leads (2.0), ACO Member (2.0), All Deals (2.0). New users see the tabs automatically.</p><p class="qa-src">Source: User Guide (Original)</p></div></div>
+
+      <div class="qa-card" data-section="dispositions" data-text="no answer disposition rang nobody answered voicemail"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-dispositions">Dispositions</span><span class="qa-q">What call disposition should I use when the line rang but nobody answered?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">Use "No Answer". This applies when the line rang out, mailbox is full, not set up, or went straight to voicemail. Activity score impact: 0 points.</p><p class="qa-src">Source: User Guide 1.0, HubSpot CRM Guide</p></div></div>
+      <div class="qa-card" data-section="dispositions" data-text="left voicemail live message receptionist difference"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-dispositions">Dispositions</span><span class="qa-q">What is the difference between Left Voicemail and Left a Live Message?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">"Left Voicemail" = you left a message on the doctor's voicemail system (+100 points). "Left a Live Message" = you spoke to a real person (receptionist/office assistant) and left a message with them (+100 points).</p><p class="qa-src">Source: User Guide 1.0</p></div></div>
+      <div class="qa-card" data-section="dispositions" data-text="reach doctor interested connected disposition"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-dispositions">Dispositions</span><span class="qa-q">What disposition do I use when I reach the doctor and they are interested?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">Use "Connected Interested". Activity score: +500 points (Call) + 50 points (Contact).</p><p class="qa-src">Source: HubSpot CRM Guide, User Guide 1.0</p></div></div>
+      <div class="qa-card" data-section="dispositions" data-text="DNC do not call disposition score impact"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-dispositions">Dispositions</span><span class="qa-q">What is the DNC disposition and what is its score impact?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">DNC (Do Not Call) is used when the doctor requests to be placed on the do-not-call list. Activity score impact: -150 points (Contact). This is the highest negative impact disposition.</p><p class="qa-src">Source: HubSpot CRM Guide</p></div></div>
+      <div class="qa-card" data-section="dispositions" data-text="update contact disposition deal stage tracker auto sync"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-dispositions">Dispositions</span><span class="qa-q">Should I update the contact disposition from the Deal Stage Tracker?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">No. Do not update contact disposition from the Deal Stage Tracker. It is auto-synced from your last call. Only update it from the Aloware calling popup box after a call.</p><p class="qa-src">Source: User Guide (Original)</p></div></div>
+
+      <div class="qa-card" data-section="scoring" data-text="deal value high medium low shared savings"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-scoring">Scoring</span><span class="qa-q">How is Deal Value (High/Medium/Low) determined?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">Based on Potential Shared Savings: &gt;$250,000 = High Value. $100,000–$250,000 = Medium Value. &lt;$100,000 = Low Value. This determines which deal tab a deal appears in.</p><p class="qa-src">Source: User Guide (Original)</p></div></div>
+      <div class="qa-card" data-section="scoring" data-text="activity score calculated call disposition contact points"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-scoring">Scoring</span><span class="qa-q">How is the Activity Score calculated?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">The Activity Score is the sum of points from both Call Disposition and Contact Disposition after every call. Key high-impact values: Connected = +500 (Call); Appointment Scheduled = +100 (Contact); DNC = -150 (Contact); Not Interested Final = -100 (Contact). Score resets to zero on Nurture - Reassign.</p><p class="qa-src">Source: User Guide (Original)</p></div></div>
+      <div class="qa-card" data-section="scoring" data-text="nurture reassign activity score reset"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-scoring">Scoring</span><span class="qa-q">What happens to a deal's activity score when moved to Nurture - Reassign?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">The activity score is automatically reset to zero so the new owner starts with a clean score.</p><p class="qa-src">Source: User Guide 1.0</p></div></div>
+
+      <div class="qa-card" data-section="roles" data-text="deal owner data intake specialist DIS difference"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-roles">Roles</span><span class="qa-q">What is the difference between Deal Owner and Data Intake Specialist in HubSpot?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">Deal Owner is the Setter or Closer responsible for the deal. Data Intake Specialist (DIS) is a support role for VAs managing PSF and office-number deals. DIS should never be set as Deal Owner. Early-stage notifications go to DIS, not Deal Owner. Changing either field auto-updates the associated Company and Contact.</p><p class="qa-src">Source: Sales Flow V2, User Guide 1.0</p></div></div>
+      <div class="qa-card" data-section="roles" data-text="manager sees all deals setter visibility permissions"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-roles">Roles</span><span class="qa-q">What does a Manager see vs. what a Setter sees in HubSpot?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">Setters see only their own assigned deals. Managers see all deals across all setters. Managers also receive alerts when deals are stalled for 7+ or 14+ days, and when there are stage mismatches.</p><p class="qa-src">Source: Sales Flow V2</p></div></div>
+
+      <div class="qa-card" data-section="mobile" data-text="wrong number disconnected mobile validation field what to do"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-mobile">Mobile Validation</span><span class="qa-q">What do I do if I call a number and it's wrong or disconnected?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">Update the "TD: Mobile Validation" field on the deal card. Select: Wrong Number, Disconnected, or Family Member. A popup will appear asking which number is wrong: TD Cell, Office Numbers, or Fax Number. The system will automatically clear the number, move it to z_old_numbers, and reset the validation field.</p><p class="qa-src">Source: User Guide 1.0, HubSpot CRM Guide</p></div></div>
+      <div class="qa-card" data-section="mobile" data-text="wrong number aloware disposition what happens next"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-mobile">Mobile Validation</span><span class="qa-q">What happens after I mark a number as Wrong Number in Aloware dispositions?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">The call disposition triggers the wrong number validation path in HubSpot. You must also update the "TD: Mobile Validation" field manually on the deal card to clear the number from the system.</p><p class="qa-src">Source: HubSpot CRM Guide</p></div></div>
+
+      <div class="qa-card" data-section="dq" data-text="disqualified stage mandatory popup disposition lost reason"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-dq">Disqualified</span><span class="qa-q">What happens when I move a deal to the Disqualified stage?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">A mandatory popup appears requiring you to select a disposition (lost reason). You cannot save the stage change without selecting one. Available options include: Retired/Retiring, Sold Practice, DNC, Deceased, Low Patient Count, Low Shared Savings, Post-Acute Care Patients Only, ACO Dissolution, NI variants, Employed, Contract WON - PY2026, Not Qualified (Reach), Other.</p><p class="qa-src">Source: User Guide 1.0, HubSpot CRM Guide</p></div></div>
+
+      <div class="qa-card" data-section="contracts" data-text="send contract provider how to ms form docusign steps"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-contracts">Contracts</span><span class="qa-q">How do I send a contract to a provider?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">Step 1 — Closer selects the correct MS Form and submits it. Step 2 — HubSpot Contract tab auto-updated, Slack notification sent. Step 3 — Closer clicks deal link in Slack, verifies data in Contract tab against HubSpot Note. Step 4 — Closer sets "Send Contract" = Yes. DocuSign sends automatically.</p><p class="qa-src">Source: Contract Automations, HubSpot CRM Guide</p></div></div>
+      <div class="qa-card" data-section="contracts" data-text="send contract docusign manually outside hubspot never"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-contracts">Contracts</span><span class="qa-q">Can I send a contract directly from DocuSign or manually outside HubSpot?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">No. Never send contracts manually from outside HubSpot or directly from DocuSign. Doing so bypasses validation scripts, skips the Google Sheet tracking log, and prevents onboarding automations. To resend, contact Bhuvana or CBS to void the old contract and clear HubSpot fields first.</p><p class="qa-src">Source: HubSpot CRM Guide, Contract Automations</p></div></div>
+      <div class="qa-card" data-section="contracts" data-text="which ms form contract type asaar ppipa msmp ccnc"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-contracts">Contracts</span><span class="qa-q">Which MS Form do I use for which contract type?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">Automated MS Forms: ASAAR PY27 LEAD, ASAAR PY27 MSSP, PPIPA PY27 LEAD, MSMP PY27 LEAD, TARGET HEALTH PY27 LEAD, SIGMD PY27 LEAD. Manual Attach File: CCNC PY27 LEAD, TARGET HEALTH PY27 MSSP, SIGMD PY27 MSSP, ATLAS PY27 MSSP, CCNC PY27 MSSP.</p><p class="qa-src">Source: HubSpot CRM Guide</p></div></div>
+      <div class="qa-card" data-section="contracts" data-text="contract slack notification channel bot-contract-updates"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-contracts">Contracts</span><span class="qa-q">What Slack channel do contract notifications go to?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">All contract notifications (form submitted, contract sent, signed, completed) go to #bot-contract-updates, each with a direct link to the HubSpot deal.</p><p class="qa-src">Source: Contract Automations, HubSpot CRM Guide</p></div></div>
+      <div class="qa-card" data-section="contracts" data-text="provider signs contract what happens next welcome emails dr patel"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-contracts">Contracts</span><span class="qa-q">What happens after the provider signs the contract?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">DocuSign syncs the signature to HubSpot (stage → "Contract Signed"). The 2025 SET BOARD Google Sheet row is updated. A Slack alert requests Dr. Patel's countersignature. Zapier sends three welcome emails from Willie, Jackie, and Tushar via Microsoft Outlook.</p><p class="qa-src">Source: HubSpot CRM Guide</p></div></div>
+      <div class="qa-card" data-section="contracts" data-text="dr patel signs contract completed pdf attached lifecycle"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-contracts">Contracts</span><span class="qa-q">What happens after Dr. Patel signs the contract?</span><span class="chevron">▼</span></div><div class="qa-body"><p class="qa-a">The fully executed PDF is downloaded from DocuSign and attached to both the HubSpot Deal and Company cards. A final completion note is logged. Company lifecycle status updates to active contracted partner. Slack and email notifications confirm full execution.</p><p class="qa-src">Source: HubSpot CRM Guide</p></div></div>
+
+      <div class="qa-card escalate" data-section="escalate" data-text="aloware calls not logging hubspot activity"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-escalate">Escalate</span><span class="qa-q">Aloware calls are not logging in HubSpot. What do I do?</span><span class="chevron">▼</span></div><div class="qa-body"><div class="esc-banner">⚠️ Known issue — No documented fix. Escalate to Muhammad Arham.</div><p class="qa-a">This is a known recurring issue with no documented fix. Escalate to Muhammad Arham immediately and flag in #hubspot-issues with the deal name, setter name, and time of call.</p><p class="qa-src">Source: Slack audit — Issue #1, undocumented</p></div></div>
+      <div class="qa-card escalate" data-section="escalate" data-text="aloware number spam likely showing recipients"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-escalate">Escalate</span><span class="qa-q">My Aloware number is showing as Spam to recipients. What do I do?</span><span class="chevron">▼</span></div><div class="qa-body"><div class="esc-banner">⚠️ Known issue — Escalate to Muhammad Arham for new number.</div><p class="qa-a">Request a new number from Muhammad Arham via Slack. There is no internal SOP yet — Arham will handle the Aloware admin task.</p><p class="qa-src">Source: Slack audit — Issue #2, undocumented</p></div></div>
+      <div class="qa-card escalate" data-section="escalate" data-text="contact disposition red x cannot select after call"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-escalate">Escalate</span><span class="qa-q">I can't select a contact disposition after a call — there's a red X. What do I do?</span><span class="chevron">▼</span></div><div class="qa-body"><div class="esc-banner">⚠️ Known intermittent bug — No documented fix. Escalate to Muhammad Arham.</div><p class="qa-a">Known intermittent bug with no documented fix. Escalate to Muhammad Arham. Note the deal name, time, and disposition you were trying to select.</p><p class="qa-src">Source: Slack audit — Issue #7, undocumented</p></div></div>
+      <div class="qa-card escalate" data-section="escalate" data-text="contract automation wrong name welcome email wrong provider"><div class="qa-header" onclick="ragToggle(this)"><span class="stag stag-escalate">Escalate</span><span class="qa-q">The contract sent the wrong name / went to the wrong provider. What do I do?</span><span class="chevron">▼</span></div><div class="qa-body"><div class="esc-banner">🔴 CRITICAL — Do NOT send another contract. Contact JJ + Arham immediately.</div><p class="qa-a">CRITICAL — Do not send another contract manually. Contact JJ Gilmore and Muhammad Arham immediately. As of June 2026, contract automation is under manual processing mode due to this exact issue.</p><p class="qa-src">Source: Slack audit — Issue #4, undocumented</p></div></div>
+    </div>
+    <div class="no-results" id="rag-no-results" style="display:none">No matching Q&amp;A pairs found.</div>
+  </div>
+</div>
+
+<script>
+/* ── Master tab switch ── */
+function switchTab(id, btn) {
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.master-tab').forEach(b => b.classList.remove('active'));
+  document.getElementById('panel-' + id).classList.add('active');
+  btn.classList.add('active');
+}
+
+/* ── Slack ── */
+function slackToggle(header) {
+  const body = header.nextElementSibling;
+  const chev = header.querySelector('.chevron');
+  body.classList.toggle('open');
+  chev.classList.toggle('open');
+}
+function slackFilter(filter, btn) {
+  document.querySelectorAll('#panel-slack .filter-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  document.querySelectorAll('.issue-card').forEach(card => {
+    if (filter === 'all') { card.style.display = ''; return; }
+    if (filter === 'rag-no') { card.style.display = card.dataset.rag === 'no' ? '' : 'none'; return; }
+    card.style.display = card.dataset.priority === filter ? '' : 'none';
+  });
+}
+
+/* ── Guides KB ── */
+function kbShow(id, el) {
+  document.querySelectorAll('.kb-section').forEach(s => s.classList.remove('active'));
+  document.querySelectorAll('.kb-nav').forEach(n => n.classList.remove('active'));
+  document.getElementById('kb-' + id).classList.add('active');
+  el.classList.add('active');
+}
+
+/* ── ClickUp ── */
+function cuFilter(filter, btn) {
+  document.querySelectorAll('#panel-cu .filter-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  document.querySelectorAll('.task-card').forEach(card => {
+    if (filter === 'all') { card.style.display = ''; return; }
+    const filters = card.dataset.filter ? card.dataset.filter.split(' ') : [];
+    card.style.display = filters.includes(filter) ? '' : 'none';
+  });
+}
+
+/* ── RAG ── */
+let ragCurrentSection = 'all';
+function ragToggle(header) {
+  const body = header.nextElementSibling;
+  const chev = header.querySelector('.chevron');
+  body.classList.toggle('open');
+  chev.classList.toggle('open');
+}
+function ragFilter(section, btn) {
+  ragCurrentSection = section;
+  document.querySelectorAll('#panel-rag .tab-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  ragApply();
+}
+function ragSearch() { ragApply(); }
+function ragApply() {
+  const query = document.getElementById('rag-search').value.toLowerCase();
+  let visible = 0;
+  document.querySelectorAll('.qa-card').forEach(card => {
+    const sm = ragCurrentSection === 'all' || card.dataset.section === ragCurrentSection;
+    const tm = !query || card.dataset.text.includes(query) || card.querySelector('.qa-q').textContent.toLowerCase().includes(query);
+    card.style.display = sm && tm ? '' : 'none';
+    if (sm && tm) visible++;
+  });
+  document.getElementById('rag-no-results').style.display = visible === 0 ? '' : 'none';
+}
+</script>
+</body>
+</html>

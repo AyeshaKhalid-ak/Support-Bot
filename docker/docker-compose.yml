@@ -1,0 +1,329 @@
+# Asaar Medical AI Bot — Local Dev Stack
+#
+# Services:
+#   dynamodb-local   → DynamoDB (replaces AWS DynamoDB, no AWS creds needed)
+#   dynamo-init      → Creates table + seeds admin user/tenant (runs once)
+#   minio            → Object storage (replaces AWS S3)
+#   minio-init       → Creates buckets (runs once)
+#   postgres         → pgvector for RAG embeddings
+#   pgadmin          → Postgres UI (optional)
+#   platform-api     → FastAPI SaaS backend  → http://localhost:8000/api/docs
+#   frontend         → React/Vite dev server → http://localhost:5173
+#
+# Usage:
+#   docker compose up -d            → start everything
+#   docker compose logs -f          → follow logs
+#   docker compose down             → stop (data persists)
+#   docker compose down -v          → stop + wipe all volumes
+
+services:
+
+  # ─────────────────────────────────────────────
+  # DynamoDB Local — replaces AWS DynamoDB
+  # No real AWS credentials needed.
+  # Admin shell: http://localhost:8002 (optional NoSQL Workbench)
+  # ─────────────────────────────────────────────
+  dynamodb-local:
+    image: amazon/dynamodb-local:latest
+    container_name: asaar-dynamodb-local
+    restart: unless-stopped
+    # -sharedDb writes a single shared file; without -inMemory data persists in the volume
+    command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-dbPath", "/home/dynamodblocal/data"]
+    user: root   # needed to write to the mounted volume directory
+    ports:
+      - "${DYNAMODB_LOCAL_PORT:-8001}:8000"
+    volumes:
+      - dynamodb_data:/home/dynamodblocal/data
+    networks:
+      - asaar-net
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/8000' 2>/dev/null && exit 0 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 10s
+
+  # ─────────────────────────────────────────────
+  # DynamoDB init — creates table + seeds data
+  # Runs once on first startup, then exits.
+  # Safe to re-run (skips items that already exist).
+  # ─────────────────────────────────────────────
+  dynamo-init:
+    image: python:3.11-slim
+    container_name: asaar-dynamo-init
+    depends_on:
+      dynamodb-local:
+        condition: service_healthy
+    environment:
+      DYNAMODB_ENDPOINT_URL:  http://dynamodb-local:8000
+      DYNAMODB_TABLE:         ${ASAAR_DYNAMODB_TABLE:-asaar-agent-logs}
+      AWS_ACCESS_KEY_ID:      ${AWS_ACCESS_KEY_ID:-local}
+      AWS_SECRET_ACCESS_KEY:  ${AWS_SECRET_ACCESS_KEY:-local}
+      AWS_DEFAULT_REGION:     ${AWS_DEFAULT_REGION:-us-east-1}
+      ADMIN_EMAIL:            ${ADMIN_EMAIL:-umair@craftbentsolutions.com}
+      ADMIN_PASSWORD:         ${ADMIN_PASSWORD:-Asaar2024!}
+    volumes:
+      - ./init:/init
+    command: >
+      sh -c "pip install boto3 passlib --prefer-binary &&
+             python /init/dynamo_init.py"
+    networks:
+      - asaar-net
+    restart: "no"
+
+  # ─────────────────────────────────────────────
+  # MinIO — local S3-compatible object storage
+  # Console: http://localhost:9001
+  # ─────────────────────────────────────────────
+  minio:
+    image: minio/minio:latest
+    container_name: asaar-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER:     ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - asaar-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # ─────────────────────────────────────────────
+  # MinIO bucket init (runs once)
+  # ─────────────────────────────────────────────
+  minio-init:
+    image: minio/mc:latest
+    container_name: asaar-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER:     ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD};
+      mc mb --ignore-existing local/asaar-guides;
+      mc mb --ignore-existing local/asaar-rag-dataset;
+      mc mb --ignore-existing local/asaar-audit;
+      mc mb --ignore-existing local/asaar-clickup;
+      mc mb --ignore-existing local/asaar-slack;
+      mc anonymous set none local/asaar-guides;
+      mc anonymous set none local/asaar-rag-dataset;
+      mc anonymous set none local/asaar-audit;
+      mc anonymous set none local/asaar-clickup;
+      mc anonymous set none local/asaar-slack;
+      echo 'Buckets ready.';
+      exit 0;
+      "
+    networks:
+      - asaar-net
+    restart: "no"
+
+  # ─────────────────────────────────────────────
+  # Postgres + pgvector — vector store for RAG
+  # ─────────────────────────────────────────────
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: asaar-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB:       ${POSTGRES_DB}
+      POSTGRES_USER:     ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+    networks:
+      - asaar-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ─────────────────────────────────────────────
+  # pgAdmin — Postgres GUI
+  # http://localhost:5050
+  # ─────────────────────────────────────────────
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: asaar-pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL:    ${PGADMIN_EMAIL}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD}
+    ports:
+      - "5050:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    depends_on:
+      - postgres
+    networks:
+      - asaar-net
+
+  # ─────────────────────────────────────────────
+  # FastAPI Platform API
+  # http://localhost:8000/api/docs
+  # ─────────────────────────────────────────────
+  platform-api:
+    build:
+      context: ../api
+      dockerfile: ../docker/Dockerfile.api
+    container_name: asaar-platform-api
+    restart: unless-stopped
+    depends_on:
+      dynamodb-local:
+        condition: service_healthy
+      dynamo-init:
+        condition: service_completed_successfully
+    environment:
+      # FastAPI / JWT
+      ASAAR_JWT_SECRET:            ${ASAAR_JWT_SECRET}
+      ASAAR_DYNAMODB_TABLE:        ${ASAAR_DYNAMODB_TABLE:-asaar-agent-logs}
+      ASAAR_AWS_REGION:            ${ASAAR_AWS_REGION:-us-east-1}
+      ASAAR_CORS_ORIGINS_RAW:      ${ASAAR_CORS_ORIGINS_RAW:-http://localhost:5173}
+      # DynamoDB Local — points to the container, not AWS
+      ASAAR_DYNAMODB_ENDPOINT_URL: http://dynamodb-local:8000
+      # Secrets come from env vars (SECRETS_PROVIDER=local), not Secrets Manager
+      ASAAR_SECRETS_PROVIDER:      local
+      # Slack + ClickUp tokens (read-only access)
+      SLACK_BOT_TOKEN:             ${SLACK_BOT_TOKEN}
+      SLACK_SIGNING_SECRET:        ${SLACK_SIGNING_SECRET}
+      CLICKUP_API_KEY:             ${CLICKUP_API_KEY}
+      CLICKUP_LIST_ID:             ${CLICKUP_LIST_ID:-901804671074}
+      CLICKUP_ASAAR_SPACE_ID:      ${CLICKUP_ASAAR_SPACE_ID:-90182186617}
+      SLACK_OUTPUT_CHANNEL:        ${SLACK_CHANNEL_CBS_TEAM:-C095S3QUDM1}
+      SLACK_REPLY_MODE:            ${SLACK_REPLY_MODE:-test}
+      SLACK_SEND_ENABLED:          ${SLACK_SEND_ENABLED:-false}   # read-only phase: never post
+      SLACK_POLL_ENABLED:          ${SLACK_POLL_ENABLED:-true}
+      SLACK_POLL_SECONDS:          ${SLACK_POLL_SECONDS:-300}
+      SLACK_POLL_MAX_PER_CYCLE:    ${SLACK_POLL_MAX_PER_CYCLE:-8}
+      SLACK_POLL_PACE_SECONDS:     ${SLACK_POLL_PACE_SECONDS:-30}
+      SLACK_POLL_DAILY_CAP:        ${SLACK_POLL_DAILY_CAP:-120}
+      SLACK_POLL_START_DAYS:       ${SLACK_POLL_START_DAYS:-1}   # only the last day until production
+      GEMINI_MODEL:                ${GEMINI_MODEL:-gemini-flash-latest}
+      OLLAMA_HOST:                 ${OLLAMA_HOST:-http://ollama:11434}
+      OLLAMA_MODEL:                ${OLLAMA_MODEL:-qwen2.5-coder:7b-instruct}
+      # Dummy AWS creds (required by boto3 for DynamoDB Local, not real AWS)
+      AWS_ACCESS_KEY_ID:           ${AWS_ACCESS_KEY_ID:-local}
+      AWS_SECRET_ACCESS_KEY:       ${AWS_SECRET_ACCESS_KEY:-local}
+      AWS_DEFAULT_REGION:          ${AWS_DEFAULT_REGION:-us-east-1}
+      # Postgres / RAG
+      DATABASE_URL:                ${DATABASE_URL}
+      EMBEDDING_PROVIDER:          ${EMBEDDING_PROVIDER:-voyage}
+      VOYAGE_API_KEY:              ${VOYAGE_API_KEY}
+      OPENAI_API_KEY:              ${OPENAI_API_KEY}
+      ANTHROPIC_API_KEY:           ${ANTHROPIC_API_KEY}
+      GEMINI_API_KEY:              ${GEMINI_API_KEY}
+      # V2 Sentinel connector creds (read-only)
+      HUBSPOT_API_KEY:             ${HUBSPOT_API_KEY:-}
+      ALOWARE_API_KEY:             ${ALOWARE_API_KEY:-}
+      DOCUSIGN_ACCESS_TOKEN:       ${DOCUSIGN_ACCESS_TOKEN:-}
+      DOCUSIGN_ACCOUNT_ID:         ${DOCUSIGN_ACCOUNT_ID:-}
+      DOCUSIGN_BASE_URL:           ${DOCUSIGN_BASE_URL:-}
+      HUMBLEFAX_ACCESS_KEY:        ${HUMBLEFAX_ACCESS_KEY:-}
+      HUMBLEFAX_SECRET_KEY:        ${HUMBLEFAX_SECRET_KEY:-}
+      MINIO_ENDPOINT:              minio:9000
+      MINIO_ROOT_USER:             ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD:         ${MINIO_ROOT_PASSWORD}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ../api:/app          # live-reload: code changes apply without rebuild
+      - ../lambda/pipeline:/app/pipeline:ro   # V2 pipeline, used by the local Slack poller
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    networks:
+      - asaar-net
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+
+  # ─────────────────────────────────────────────
+  # Ollama — local LLM fallback (re-added Oct 2026 while the cloud AI keys are
+  # limited). Uses the existing asaar-ollama-data volume (qwen2.5-coder 7B).
+  # GPU: NVIDIA via the Docker nvidia runtime; runs on CPU if unavailable.
+  # Reachable inside the network only: http://ollama:11434
+  # ─────────────────────────────────────────────
+  ollama:
+    image: ollama/ollama:latest
+    container_name: asaar-ollama
+    restart: unless-stopped
+    expose:
+      - "11434"
+    environment:
+      OLLAMA_KEEP_ALIVE: "30m"
+    volumes:
+      - ollama_data:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks:
+      - asaar-net
+    healthcheck:
+      test: ["CMD-SHELL", "OLLAMA_HOST=http://localhost:11434 ollama list || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  # ─────────────────────────────────────────────
+  # React Frontend (Vite dev server)
+  # http://localhost:5173
+  # Hot-reload enabled: save a file, browser updates instantly.
+  # ─────────────────────────────────────────────
+  frontend:
+    image: node:20-alpine
+    container_name: asaar-frontend
+    restart: unless-stopped
+    working_dir: /app
+    depends_on:
+      platform-api:
+        condition: service_healthy
+    volumes:
+      - ../frontend:/app
+      - frontend_node_modules:/app/node_modules   # named volume keeps node_modules inside container
+    command: sh -c "npm install && npm run dev"
+    environment:
+      # Routes /api/* → http://platform-api:8000 (container name, not localhost)
+      VITE_API_PROXY_TARGET: http://platform-api:8000
+    ports:
+      - "5173:5173"
+    networks:
+      - asaar-net
+
+networks:
+  asaar-net:
+    driver: bridge
+    name: asaar-network
+
+volumes:
+  dynamodb_data:
+    name: asaar-dynamodb-data
+  minio_data:
+    name: asaar-minio-data
+  postgres_data:
+    name: asaar-postgres-data
+  pgadmin_data:
+    name: asaar-pgadmin-data
+  frontend_node_modules:
+    name: asaar-frontend-node-modules
+  ollama_data:
+    name: asaar-ollama-data

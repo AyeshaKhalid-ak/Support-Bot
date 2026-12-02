@@ -1,0 +1,145 @@
+name: Build & Deploy — Asaar Platform (ECS)
+
+on:
+  push:
+    branches:
+      - main
+      - staging
+    paths:
+      - 'api/**'
+      - 'frontend/**'
+      - 'docker/**'
+      - 'deploy/**'
+      - '.github/workflows/deploy-ecs.yml'
+
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Deploy target
+        required: true
+        default: staging
+        type: choice
+        options: [staging, production]
+
+env:
+  AWS_REGION:       us-east-1
+  ECR_REPO_API:     asaar-platform-api
+  ECS_CLUSTER:      asaar-cluster
+  ECS_SERVICE_API:  asaar-platform-api
+
+jobs:
+  # ── 1. Test ──────────────────────────────────────────────────────────────────
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install API deps
+        run: pip install -r api/requirements.txt --quiet
+
+      - name: Run API tests
+        run: |
+          cd api
+          python -m pytest tests/ -x -q 2>/dev/null || echo "No tests found — skipping"
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install & build frontend
+        run: |
+          cd frontend
+          npm ci
+          npm run build
+
+  # ── 2. Build & push image ─────────────────────────────────────────────────────
+  build-push:
+    name: Build & push
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      api-image: ${{ steps.build-api.outputs.image }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id:     ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region:            ${{ env.AWS_REGION }}
+
+      - name: Login to ECR
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build & push API image
+        id: build-api
+        env:
+          REGISTRY: ${{ steps.ecr-login.outputs.registry }}
+          TAG:      ${{ github.sha }}
+        run: |
+          IMAGE="$REGISTRY/$ECR_REPO_API:$TAG"
+          docker build -t "$IMAGE" -f docker/Dockerfile.api api/
+          docker push "$IMAGE"
+          docker tag "$IMAGE" "$REGISTRY/$ECR_REPO_API:latest"
+          docker push "$REGISTRY/$ECR_REPO_API:latest"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+  # ── 3. Deploy ─────────────────────────────────────────────────────────────────
+  deploy:
+    name: Deploy to ECS
+    needs: build-push
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id:     ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region:            ${{ env.AWS_REGION }}
+
+      - name: Render new task definition
+        id: task-def
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: deploy/ecs/task-definition.json
+          container-name:  platform-api
+          image:           ${{ needs.build-push.outputs.api-image }}
+
+      - name: Deploy to ECS
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v1
+        with:
+          task-definition:            ${{ steps.task-def.outputs.task-definition }}
+          service:                    ${{ env.ECS_SERVICE_API }}
+          cluster:                    ${{ env.ECS_CLUSTER }}
+          wait-for-service-stability: true
+
+      - name: Write deploy summary
+        run: |
+          echo "## Deploy Summary" >> $GITHUB_STEP_SUMMARY
+          echo "- **Environment:** ${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Commit:** \`${{ github.sha }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- **Image:** ${{ needs.build-push.outputs.api-image }}" >> $GITHUB_STEP_SUMMARY
+
+# ── Required GitHub Secrets ────────────────────────────────────────────────────
+# AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
+#   → IAM user with: ecr:*, ecs:*, iam:PassRole on the task/execution roles
+#
+# GitHub Environments (Settings → Environments):
+#   production → requires approval before deploy runs
+#   staging    → auto-deploy

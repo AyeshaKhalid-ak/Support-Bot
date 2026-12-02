@@ -1,0 +1,58 @@
+{
+  "family": "asaar-platform-api",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "512",
+  "memory": "1024",
+  "executionRoleArn": "arn:aws:iam::ACCOUNT_ID:role/ecsTaskExecutionRole",
+  "taskRoleArn": "arn:aws:iam::ACCOUNT_ID:role/asaarTaskRole",
+  "containerDefinitions": [
+    {
+      "name": "platform-api",
+      "image": "ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/asaar-platform-api:latest",
+      "portMappings": [
+        {
+          "containerPort": 8000,
+          "protocol": "tcp"
+        }
+      ],
+      "essential": true,
+      "secrets": [
+        { "name": "ASAAR_JWT_SECRET",      "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:asaar/prod/jwt_secret" },
+        { "name": "SLACK_BOT_TOKEN",        "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:asaar/prod/slack_bot_token" },
+        { "name": "SLACK_SIGNING_SECRET",   "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:asaar/prod/slack_signing_secret" },
+        { "name": "CLICKUP_API_KEY",        "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:asaar/prod/clickup_api_key" },
+        { "name": "ANTHROPIC_API_KEY",      "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:asaar/prod/anthropic_api_key" },
+        { "name": "VOYAGE_API_KEY",         "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:asaar/prod/voyage_api_key" },
+        { "name": "NEO4J_PASSWORD",         "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:asaar/prod/neo4j_password" },
+        { "name": "POSTGRES_PASSWORD",      "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:asaar/prod/postgres_password" },
+        { "name": "DATABASE_URL",           "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:asaar/prod/database_url" }
+      ],
+      "environment": [
+        { "name": "ASAAR_SECRETS_PROVIDER", "value": "aws" },
+        { "name": "ASAAR_AWS_REGION",       "value": "us-east-1" },
+        { "name": "ASAAR_DYNAMODB_TABLE",   "value": "asaar-agent-logs" },
+        { "name": "ASAAR_CORS_ORIGINS_RAW", "value": "https://app.asaar.craftbentsolutions.com" },
+        { "name": "NEO4J_URI",              "value": "neo4j+s://NEO4J_AURA_HOST:7687" },
+        { "name": "NEO4J_USER",             "value": "neo4j" },
+        { "name": "EMBEDDING_PROVIDER",     "value": "voyage" },
+        { "name": "OLLAMA_HOST",            "value": "http://ollama.internal:11434" }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/asaar-platform-api",
+          "awslogs-region": "us-east-1",
+          "awslogs-stream-prefix": "ecs"
+        }
+      },
+      "healthCheck": {
+        "command": ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')\" || exit 1"],
+        "interval": 30,
+        "timeout": 5,
+        "retries": 3,
+        "startPeriod": 30
+      }
+    }
+  ]
+}

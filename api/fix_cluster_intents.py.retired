@@ -1,0 +1,315 @@
+"""
+fix_cluster_intents.py — Sprint 6 migration
+============================================
+Fixes existing clusters that were created before intent-scoping was enforced.
+
+For each cluster:
+  1. Read all linked SlackMessage.intent_tag values
+  2. If cluster already has c.intent set → verify it matches, patch if wrong
+  3. If messages are homogeneous → set c.intent to that single intent
+  4. If messages are mixed → keep dominant intent on existing cluster,
+     detach minority-intent messages and re-cluster them into new
+     intent-scoped clusters (each gets its own ClickUp task)
+
+Run against Neo4j with NEO4J_URI / NEO4J_USER / NEO4J_PASS env vars.
+Pass --dry-run to preview without writing.
+
+Usage:
+    python fix_cluster_intents.py [--dry-run]
+"""
+
+import argparse
+import json
+import logging
+import os
+import sys
+import uuid
+from collections import Counter
+from datetime import datetime, timezone
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+logger = logging.getLogger(__name__)
+
+VALID_INTENTS = {
+    # current names
+    "report_issue", "ask_question", "status_check", "request_change",
+    # legacy names stored in existing SlackMessage nodes
+    "issue", "update_request", "process_blocker", "question",
+}
+
+
+# ── Neo4j helpers ─────────────────────────────────────────────────────────────
+
+def _get_driver():
+    from neo4j import GraphDatabase
+    uri  = os.environ["NEO4J_URI"]
+    user = os.environ.get("NEO4J_USER", "neo4j")
+    pw   = os.environ["NEO4J_PASS"]
+    return GraphDatabase.driver(uri, auth=(user, pw))
+
+
+def _run(driver, cypher: str, params: dict = None):
+    with driver.session() as session:
+        result = session.run(cypher, params or {})
+        return [dict(r) for r in result]
+
+
+# ── ClickUp helper ─────────────────────────────────────────────────────────────
+
+def _create_clickup_task(title: str, description: str, dry_run: bool) -> dict:
+    """Create a ClickUp task (skipped in dry-run)."""
+    if dry_run:
+        fake_id = f"DRY-{uuid.uuid4().hex[:6].upper()}"
+        return {"task_id": fake_id, "clickup_url": f"https://app.clickup.com/t/{fake_id}"}
+    try:
+        from tool_orchestrator import _clickup_create_task, _infer_list_id
+        list_id = _infer_list_id(title, intent="report_issue") or os.environ.get("CLICKUP_DEFAULT_LIST_ID", "")
+        result = _clickup_create_task(title, description, list_id, is_feature=False)
+        return result
+    except Exception as e:
+        logger.error(f"ClickUp task creation failed: {e}")
+        return {"failed": True, "reason": str(e)}
+
+
+# ── Core migration logic ───────────────────────────────────────────────────────
+
+def migrate(driver, dry_run: bool) -> dict:
+    stats = {
+        "clusters_inspected": 0,
+        "already_correct":    0,
+        "intent_set":         0,
+        "intent_patched":     0,
+        "clusters_split":     0,
+        "new_clusters":       0,
+        "messages_moved":     0,
+        "errors":             [],
+    }
+
+    # Fetch all active clusters with their messages
+    clusters = _run(driver, """
+        MATCH (c:Cluster)
+        WHERE c.state IN ['active', 'resolved']
+        OPTIONAL MATCH (m:SlackMessage)-[:BELONGS_TO]->(c)
+        WITH c,
+             collect({
+                 message_id: m.message_id,
+                 intent_tag: m.intent_tag
+             }) AS messages
+        RETURN c.cluster_id  AS cluster_id,
+               c.title       AS title,
+               c.system_tag  AS system_tag,
+               c.intent      AS cluster_intent,
+               c.state       AS state,
+               messages
+    """)
+
+    logger.info(f"Found {len(clusters)} clusters to inspect")
+    stats["clusters_inspected"] = len(clusters)
+
+    for row in clusters:
+        cluster_id     = row["cluster_id"]
+        title          = row["title"] or ""
+        system_tag     = row["system_tag"] or "other"
+        cluster_intent = row.get("cluster_intent")
+        state          = row["state"]
+        raw_msgs       = row["messages"] or []
+
+        # Normalise legacy intent names → current names
+        INTENT_NORM = {
+            "issue":           "report_issue",
+            "process_blocker": "report_issue",
+            "update_request":  "request_change",
+            "question":        "ask_question",
+        }
+        # Filter to real messages with known intent and normalise name
+        msgs = []
+        for m in raw_msgs:
+            mid  = m.get("message_id")
+            itag = m.get("intent_tag")
+            if mid and itag in VALID_INTENTS:
+                msgs.append({"message_id": mid, "intent_tag": INTENT_NORM.get(itag, itag)})
+
+        if not msgs:
+            # No messages or all noise — just set intent to report_issue as default
+            if cluster_intent is None:
+                if not dry_run:
+                    _run(driver, """
+                        MATCH (c:Cluster {cluster_id: $cid})
+                        SET c.intent = 'report_issue'
+                    """, {"cid": cluster_id})
+                logger.info(f"  [SET default] {cluster_id} '{title[:50]}' → report_issue (no messages)")
+                stats["intent_set"] += 1
+            else:
+                stats["already_correct"] += 1
+            continue
+
+        # Count intents
+        intent_counts = Counter(m["intent_tag"] for m in msgs)
+        dominant_intent, dominant_count = intent_counts.most_common(1)[0]
+        minority_msgs = [m for m in msgs if m["intent_tag"] != dominant_intent]
+
+        # ── Case 1: cluster already has correct intent + homogeneous ─────────
+        if cluster_intent == dominant_intent and not minority_msgs:
+            stats["already_correct"] += 1
+            continue
+
+        # ── Case 2: cluster intent wrong or missing, but messages homogeneous ─
+        if not minority_msgs:
+            if cluster_intent != dominant_intent:
+                if not dry_run:
+                    _run(driver, """
+                        MATCH (c:Cluster {cluster_id: $cid})
+                        SET c.intent = $intent
+                    """, {"cid": cluster_id, "intent": dominant_intent})
+                action = "PATCHED" if cluster_intent else "SET"
+                logger.info(f"  [{action}] {cluster_id} '{title[:50]}' → {dominant_intent}")
+                if cluster_intent:
+                    stats["intent_patched"] += 1
+                else:
+                    stats["intent_set"] += 1
+            else:
+                stats["already_correct"] += 1
+            continue
+
+        # ── Case 3: mixed intents — split ────────────────────────────────────
+        logger.info(
+            f"  [SPLIT] {cluster_id} '{title[:50]}' dominant={dominant_intent}({dominant_count}) "
+            f"minority={dict(intent_counts)}"
+        )
+        stats["clusters_split"] += 1
+
+        # Set dominant intent on existing cluster
+        if not dry_run:
+            _run(driver, """
+                MATCH (c:Cluster {cluster_id: $cid})
+                SET c.intent = $intent
+            """, {"cid": cluster_id, "intent": dominant_intent})
+
+        # Group minority messages by their intent
+        minority_by_intent: dict[str, list] = {}
+        for m in minority_msgs:
+            minority_by_intent.setdefault(m["intent_tag"], []).append(m["message_id"])
+
+        for minority_intent, message_ids in minority_by_intent.items():
+            new_cluster_id = f"clus-{uuid.uuid4().hex[:12]}"
+            new_title = f"{title} [{minority_intent.replace('_', ' ').title()}]"
+            now = datetime.now(timezone.utc).isoformat()
+
+            logger.info(
+                f"    → new cluster {new_cluster_id} intent={minority_intent} "
+                f"messages={message_ids}"
+            )
+
+            # Create ClickUp task for the new cluster
+            cu_desc = (
+                f"Split from cluster {cluster_id}.\n"
+                f"Intent: {minority_intent}\n"
+                f"Messages: {len(message_ids)}\n"
+                f"System: {system_tag}"
+            )
+            cu_result = _create_clickup_task(new_title, cu_desc, dry_run)
+            new_task_id = cu_result.get("task_id") or cu_result.get("id", "")
+            clickup_url = cu_result.get("clickup_url", "")
+
+            if not dry_run:
+                # Create new Cluster node
+                _run(driver, """
+                    CREATE (c:Cluster {
+                        cluster_id:      $cluster_id,
+                        title:           $title,
+                        summary:         $summary,
+                        system_tag:      $system_tag,
+                        intent:          $intent,
+                        gap_severity:    0.5,
+                        state:           $state,
+                        clickup_task_id: $task_id,
+                        message_count:   $msg_count,
+                        created_at:      $now,
+                        last_message_at: $now
+                    })
+                """, {
+                    "cluster_id": new_cluster_id,
+                    "title":      new_title[:500],
+                    "summary":    f"Auto-split from {cluster_id}. Contains {minority_intent} messages.",
+                    "system_tag": system_tag,
+                    "intent":     minority_intent,
+                    "task_id":    new_task_id,
+                    "msg_count":  len(message_ids),
+                    "state":      state,
+                    "now":        now,
+                })
+
+                # Create ClickUpTask node + HAS_TASK edge
+                _run(driver, """
+                    MATCH (c:Cluster {cluster_id: $cid})
+                    MERGE (t:ClickUpTask {task_id: $task_id})
+                    ON CREATE SET
+                        t.title       = $title,
+                        t.clickup_url = $url,
+                        t.status      = 'open',
+                        t.created_at  = $now
+                    MERGE (c)-[:HAS_TASK]->(t)
+                """, {
+                    "cid":     new_cluster_id,
+                    "task_id": new_task_id,
+                    "title":   new_title[:500],
+                    "url":     clickup_url,
+                    "now":     now,
+                })
+
+                # Detach minority messages from old cluster, attach to new
+                _run(driver, """
+                    MATCH (m:SlackMessage)-[r:BELONGS_TO]->(old:Cluster {cluster_id: $old_id})
+                    WHERE m.message_id IN $msg_ids
+                    DELETE r
+                    WITH m
+                    MATCH (new:Cluster {cluster_id: $new_id})
+                    MERGE (m)-[:BELONGS_TO]->(new)
+                """, {
+                    "old_id":  cluster_id,
+                    "new_id":  new_cluster_id,
+                    "msg_ids": message_ids,
+                })
+
+            stats["new_clusters"] += 1
+            stats["messages_moved"] += len(message_ids)
+
+    return stats
+
+
+# ── Entry point ───────────────────────────────────────────────────────────────
+
+def main():
+    parser = argparse.ArgumentParser(description="Fix mixed-intent clusters in Neo4j")
+    parser.add_argument("--dry-run", action="store_true", help="Preview only — no writes")
+    args = parser.parse_args()
+
+    dry_run = args.dry_run
+    if dry_run:
+        logger.info("DRY RUN — no changes will be written")
+
+    try:
+        driver = _get_driver()
+    except Exception as e:
+        logger.error(f"Neo4j connection failed: {e}")
+        sys.exit(1)
+
+    try:
+        stats = migrate(driver, dry_run)
+    finally:
+        driver.close()
+
+    print("\n══ Migration Summary ══")
+    print(json.dumps(stats, indent=2))
+
+    if dry_run:
+        print("\n[DRY RUN] No changes written. Re-run without --dry-run to apply.")
+    else:
+        print("\nMigration complete. Run again with --dry-run to verify zero splits remain.")
+
+    if stats["errors"]:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

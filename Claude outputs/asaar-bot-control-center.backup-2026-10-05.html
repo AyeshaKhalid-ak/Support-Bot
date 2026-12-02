@@ -1,0 +1,1896 @@
+<!DOCTYPE html>
+<script type="application/json" id="cowork-artifact-meta">
+{
+  "name": "Asaar Bot Control Center",
+  "schemaVersion": 1,
+  "description": "Asaar Medical AI Bot control center — V2 Lightweight Rebuild. Tabs: Overview (locked decisions + live ClickUp tasks), Pipeline (8-step per-message flow + routing tree), Architecture (Mermaid flows + tech stack), Security (constraints + threat model), Roadmap (5 V2 build phases), Task Tracker (authoritative task list)",
+  "mcpTools": [
+    "mcp__79643a42-71c9-4a41-8ee0-aa9202d9ae61__clickup_search"
+  ],
+  "mcpServerNames": [
+    "ClickUp"
+  ]
+}
+</script>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Asaar Bot — Control Center</title>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.15.0/dist/mermaid.min.js" integrity="sha384-yQ4mmBBT+vhTAwjFH0toJXNYJ6O4usWnt6EPIdWwrRvx2V/n5lXuDZQwQFeSFydF" crossorigin="anonymous"></script>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f1f5f9;
+  --surface: #ffffff;
+  --border: #e2e8f0;
+  --text: #0f172a;
+  --muted: #64748b;
+  --pri: #2563eb;
+  --pri-bg: #eff6ff;
+  --ok: #16a34a;
+  --ok-bg: #f0fdf4;
+  --warn: #d97706;
+  --warn-bg: #fffbeb;
+  --danger: #dc2626;
+  --danger-bg: #fef2f2;
+  --purple: #7c3aed;
+  --purple-bg: #f5f3ff;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); font-size: 13px; line-height: 1.5; }
+
+/* ── Header ── */
+.hdr {
+  position: sticky; top: 0; z-index: 200;
+  background: var(--surface); border-bottom: 1px solid var(--border);
+  padding: 10px 20px; display: flex; align-items: center; justify-content: space-between;
+}
+.hdr-left { display: flex; align-items: center; gap: 10px; }
+.hdr-icon {
+  width: 34px; height: 34px; background: var(--pri); border-radius: 9px;
+  display: flex; align-items: center; justify-content: center; font-size: 17px;
+}
+.hdr-title { font-size: 14px; font-weight: 700; }
+.hdr-sub { font-size: 11px; color: var(--muted); }
+.hdr-right { display: flex; align-items: center; gap: 10px; }
+.live-badge {
+  display: flex; align-items: center; gap: 5px;
+  background: var(--ok-bg); color: var(--ok); border: 1px solid #bbf7d0;
+  border-radius: 20px; padding: 4px 10px; font-size: 11px; font-weight: 600;
+}
+.pulse { width: 7px; height: 7px; background: var(--ok); border-radius: 50%; animation: pulse 2s infinite; }
+@keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.5;transform:scale(.75)} }
+.ts { font-size: 11px; color: var(--muted); }
+
+/* ── Nav ── */
+.nav {
+  background: var(--surface); border-bottom: 1px solid var(--border);
+  padding: 0 20px; display: flex; gap: 0; overflow-x: auto; position: sticky; top: 55px; z-index: 100;
+}
+.nav-btn {
+  padding: 9px 15px; font-size: 12px; font-weight: 500; color: var(--muted);
+  cursor: pointer; border: none; background: none; border-bottom: 2px solid transparent;
+  white-space: nowrap; transition: all .15s;
+}
+.nav-btn:hover { color: var(--text); }
+.nav-btn.on { color: var(--pri); border-bottom-color: var(--pri); }
+
+/* ── Layout ── */
+.page { max-width: 1180px; margin: 0 auto; padding: 18px 20px; }
+.panel { display: none; }
+.panel.on { display: block; }
+.cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.cols3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.cols4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+@media(max-width:860px){ .cols2,.cols3,.cols4{ grid-template-columns:1fr; } }
+.gap { margin-bottom: 16px; }
+
+/* ── Cards ── */
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+.card-hd { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin-bottom: 12px; }
+
+/* ── Metric ── */
+.metric { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.metric-val { font-size: 30px; font-weight: 800; line-height: 1; }
+.metric-lbl { font-size: 11px; color: var(--muted); margin-top: 3px; }
+.metric-sub { font-size: 11px; color: var(--muted); margin-top: 5px; border-top: 1px solid var(--border); padding-top: 5px; }
+
+/* ── Table ── */
+table { width: 100%; border-collapse: collapse; }
+th { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; color: var(--muted); padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+td { padding: 9px 10px; font-size: 12px; border-bottom: 1px solid #f8fafc; vertical-align: middle; }
+tr:last-child td { border-bottom: none; }
+tr:hover td { background: #fafafa; }
+
+/* ── Dots ── */
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+.dot.g { background: var(--ok); }
+.dot.a { background: var(--warn); }
+.dot.r { background: var(--danger); }
+.dot.b { background: var(--pri); }
+.dot.p { background: var(--purple); }
+
+/* ── Tags ── */
+.tag { display: inline-block; font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 20px; }
+.tag.pri { background: var(--pri-bg); color: var(--pri); }
+.tag.ok  { background: var(--ok-bg);   color: var(--ok); }
+.tag.warn{ background: var(--warn-bg); color: var(--warn); }
+.tag.red { background: var(--danger-bg); color: var(--danger); }
+.tag.gray{ background: #f1f5f9; color: var(--muted); }
+.tag.pur { background: var(--purple-bg); color: var(--purple); }
+
+/* ── Tool cards ── */
+.tool-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.tool-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.tool-nm { font-family: 'SF Mono','Fira Code',monospace; font-size: 12px; font-weight: 700; color: var(--pri); }
+.tool-desc { font-size: 12px; color: var(--muted); line-height: 1.55; }
+.tool-params { display: flex; flex-wrap: wrap; gap: 4px; }
+.p-req { font-family: monospace; font-size: 11px; padding: 2px 6px; background: #fef3c7; border: 1px solid #fcd34d; color: #92400e; border-radius: 4px; }
+.p-opt { font-family: monospace; font-size: 11px; padding: 2px 6px; background: #f1f5f9; border: 1px solid var(--border); color: var(--muted); border-radius: 4px; }
+.tool-ret { font-size: 11px; color: var(--muted); padding-top: 6px; border-top: 1px solid #f1f5f9; }
+
+/* ── Stack items ── */
+.stack { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+.stack-icon { font-size: 22px; margin-bottom: 6px; }
+.stack-name { font-weight: 700; font-size: 13px; margin-bottom: 3px; }
+.stack-role { font-size: 11px; color: var(--muted); line-height: 1.5; }
+
+/* ── Mermaid ── */
+.mermaid-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 20px; overflow: auto; text-align: center; }
+
+/* ── Loop steps ── */
+.step { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid #f1f5f9; align-items: flex-start; }
+.step:last-child { border-bottom: none; }
+.step-num { width: 22px; height: 22px; background: var(--pri); color: #fff; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; flex-shrink: 0; margin-top: 1px; }
+.step strong { display: block; font-size: 12px; margin-bottom: 1px; }
+.step span { font-size: 11px; color: var(--muted); }
+
+/* ── Phase rows ── */
+.phase { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; }
+.phase-hd { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; }
+.phase-name { font-weight: 700; font-size: 13px; }
+.phase-desc { font-size: 11px; color: var(--muted); margin-bottom: 8px; }
+.bar { height: 4px; background: #e2e8f0; border-radius: 2px; overflow: hidden; }
+.bar-fill { height: 100%; border-radius: 2px; }
+.bar-fill.done { background: var(--ok); }
+.bar-fill.prog { background: var(--warn); }
+.bar-fill.pend { background: #cbd5e1; }
+
+/* ── Security items ── */
+.sec { display: flex; gap: 10px; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
+.sec-ico { font-size: 16px; flex-shrink: 0; margin-top: 1px; }
+.sec strong { display: block; font-size: 12px; font-weight: 700; margin-bottom: 2px; }
+.sec p { font-size: 11px; color: var(--muted); line-height: 1.5; }
+.sec p.threat { color: var(--danger); }
+.sec p.medium { color: var(--warn); }
+
+/* ── Backlog ── */
+.bl { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid #f8fafc; }
+.bl:last-child { border-bottom: none; }
+.bl-num { font-family: monospace; font-size: 11px; color: var(--muted); width: 30px; flex-shrink: 0; }
+.bl-title { flex: 1; font-size: 12px; }
+
+/* ── Refresh btn ── */
+.rbtn { display: flex; align-items: center; gap: 5px; background: var(--pri); color: #fff; border: none; border-radius: 6px; padding: 5px 11px; font-size: 11px; font-weight: 600; cursor: pointer; }
+.rbtn:hover { opacity: .88; }
+.rbtn:active { opacity: .75; }
+
+/* ── Section header ── */
+.sec-hd { font-size: 13px; font-weight: 700; margin-bottom: 10px; display: flex; align-items: center; gap: 5px; }
+
+/* ── Loading ── */
+.loading { text-align: center; padding: 18px; color: var(--muted); font-size: 12px; }
+
+/* ── Link ── */
+a { color: var(--pri); text-decoration: none; }
+a:hover { text-decoration: underline; }
+/* ── Sprint cards ── */
+.sp-card{background:var(--surface);border:1px solid var(--border);border-radius:10px;margin-bottom:12px;overflow:hidden}
+.sp-hd{padding:13px 16px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.sp-left{display:flex;align-items:center;gap:10px}
+.sp-badge{width:34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:900;color:#fff;flex-shrink:0}
+.sp-meta{font-size:11px;color:var(--muted);margin-top:1px}
+.sp-body{padding:13px 16px;border-top:1px solid var(--border)}
+.sp-goal{font-size:12px;padding:8px 12px;background:var(--pri-bg);border-left:3px solid var(--pri);border-radius:0 6px 6px 0;margin-bottom:11px;line-height:1.5}
+.sp-task{display:flex;align-items:flex-start;gap:8px;padding:5px 0;font-size:12px;border-bottom:1px solid #f8fafc}
+.sp-task:last-child{border-bottom:none}
+.chk{width:15px;height:15px;border-radius:3px;flex-shrink:0;margin-top:1px;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:900;border:1.5px solid #cbd5e1}
+.chk.done{background:var(--ok);border-color:var(--ok);color:#fff}
+.chk.prog{background:var(--warn);border-color:var(--warn);color:#fff}
+.p0lb{font-size:10px;font-weight:700;color:var(--danger);margin-left:auto;flex-shrink:0;padding-left:6px}
+.p1lb{font-size:10px;color:var(--muted);margin-left:auto;flex-shrink:0;padding-left:6px}
+/* ── Task tracker ── */
+.tk-fbar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.tk-f{padding:4px 12px;font-size:11px;font-weight:600;border:1px solid var(--border);border-radius:20px;cursor:pointer;background:var(--surface);color:var(--muted);transition:.1s}
+.tk-f.on{background:var(--pri);color:#fff;border-color:var(--pri)}
+.tk-row{display:flex;align-items:flex-start;gap:10px;padding:8px 12px;border-bottom:1px solid #f8fafc;font-size:12px;line-height:1.4}
+.tk-row.hidden{display:none}
+.tk-row:last-child{border-bottom:none}
+.tk-s{flex-shrink:0;width:66px;padding-top:1px}
+.tk-t{flex:1}
+.tk-p{font-size:10px;font-weight:600;width:72px;flex-shrink:0;text-align:right;padding-top:2px}
+</style>
+</head>
+<body>
+
+<!-- ════════ HEADER ════════ -->
+<div class="hdr">
+  <div class="hdr-left">
+    <div class="hdr-icon">🤖</div>
+    <div>
+      <div class="hdr-title">Asaar Medical AI Support Agent</div>
+      <div class="hdr-sub">Control Center · V2 Lightweight Rebuild · Craftbent Solutions (CBS)</div>
+    </div>
+  </div>
+  <div class="hdr-right">
+    <div class="live-badge"><div class="pulse"></div>V2 Spec Locked · Jul 14 2026</div>
+    <div class="ts" id="ts">–</div>
+  </div>
+</div>
+
+<!-- ════════ NAV ════════ -->
+<div class="nav">
+  <button class="nav-btn on"  onclick="tab('overview',this)">📊 Overview</button>
+  <button class="nav-btn"     onclick="tab('pipeline',this)">⚙️ Pipeline</button>
+  <button class="nav-btn"     onclick="tab('arch',this)">🏗 Architecture</button>
+  <button class="nav-btn"     onclick="tab('security',this)">🔒 Security</button>
+  <button class="nav-btn"     onclick="tab('roadmap',this)">🗺 Roadmap</button>
+  <button class="nav-btn"     onclick="tab('tasks',this)">✅ Task Tracker</button>
+</div>
+
+<div class="page">
+
+<!-- ══════════════════════════════════════════════
+     OVERVIEW
+══════════════════════════════════════════════ -->
+<div id="p-overview" class="panel on">
+
+  <div class="cols4 gap">
+    <div class="metric">
+      <div class="metric-val" style="color:var(--ok)">2</div>
+      <div class="metric-lbl">LLM calls per message</div>
+      <div class="metric-sub">V1 used ~15–20 (two Sonnet tool loops)</div>
+    </div>
+    <div class="metric">
+      <div class="metric-val" style="color:var(--pri)">1</div>
+      <div class="metric-lbl">Database</div>
+      <div class="metric-sub">Postgres + pgvector · V1 had 3 (Neo4j, PG, Dynamo)</div>
+    </div>
+    <div class="metric">
+      <div class="metric-val" style="color:var(--warn)">2 / 5</div>
+      <div class="metric-lbl">V2 Phases Complete</div>
+      <div class="metric-sub">All 5 phases built Jul 14 — 5 weeks ahead of plan</div>
+    </div>
+    <div class="metric">
+      <div class="metric-val" style="color:var(--purple)">TEST</div>
+      <div class="metric-lbl">Reply Mode</div>
+      <div class="metric-sub">Auto-send to test channel until flipped in Channels settings</div>
+    </div>
+  </div>
+
+  <div class="card gap" style="border-left:3px solid var(--pri)">
+    <div class="card-hd">Why V2 — what the July 14 code audit found</div>
+    <p style="font-size:12px;color:var(--muted);line-height:1.7">
+      Cluster embeddings were <strong style="color:var(--danger)">never written to pgvector</strong>, so "is this a repeated issue?" — the core decision of the whole bot — was LLM guesswork over keyword matches.
+      Hub reply drafts used a weaker LLM path than live replies. Questions never formed clusters, hiding the strongest documentation-gap signal.
+      Guide suggestions were written from filenames, not content. And every message burned two full Sonnet agent loops.
+      <strong>V2 replaces agent reasoning with a deterministic Python routing tree, fixes similarity at the root, and cuts token cost ~90%.</strong>
+      Full details: <em>Asaar_V2_Spec.docx</em>.
+    </p>
+  </div>
+
+  <div class="cols2 gap">
+    <div class="card">
+      <div class="card-hd">Locked Decisions — Jul 14, 2026</div>
+      <table>
+        <thead><tr><th>Decision</th><th>Choice</th></tr></thead>
+        <tbody>
+          <tr><td>Reply mode</td><td>Auto-send → <strong>test user/channel</strong>; production enabled later via Channels settings</td></tr>
+          <tr><td>Storage</td><td><strong>Postgres + pgvector only</strong> — Neo4j retired, DynamoDB folded in</td></tr>
+          <tr><td>LLM</td><td><strong>Gemini Flash primary, Claude fallback</strong> — Ollama removed</td></tr>
+          <tr><td>Sentinel detection</td><td><strong>Hybrid</strong> — HubSpot webhooks + polling for Aloware / DocuSign / HumbleFax</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <div class="card-hd">Component Status</div>
+      <table>
+        <thead><tr><th>Component</th><th>Status</th><th>Phase</th></tr></thead>
+        <tbody>
+          <tr><td>Postgres + pgvector (single store)</td><td><span class="dot g"></span>Live — V2 schema applied</td><td style="color:var(--muted)">P1 ✓</td></tr>
+          <tr><td>Cluster embeddings (repeat detection)</td><td><span class="dot g"></span>Fixed — 135/135 embedded, search verified</td><td style="color:var(--muted)">P1 ✓</td></tr>
+          <tr><td>Neo4j</td><td><span class="dot g"></span>Stopped Jul 14 — data kept 30 days</td><td style="color:var(--muted)">P1 ✓</td></tr>
+          <tr><td>Pipeline v2 (classify → route → draft)</td><td><span class="dot g"></span>Built — 27 unit tests green</td><td style="color:var(--muted)">P2 ✓</td></tr>
+          <tr><td>Sonnet agent loops (triage + response)</td><td><span class="dot g"></span>Deleted Jul 14</td><td style="color:var(--muted)">P2 ✓</td></tr>
+          <tr><td>ClickUp sync worker</td><td><span class="dot g"></span>Live — 15-min loop, event test PASS</td><td style="color:var(--muted)">P3 ✓</td></tr>
+          <tr><td>Guides / gap worker</td><td><span class="dot g"></span>Live — drafting awaits LLM key</td><td style="color:var(--muted)">P3 ✓</td></tr>
+          <tr><td>Thread-aware dashboard</td><td><span class="dot g"></span>Live — Threads tab + resolve notes</td><td style="color:var(--muted)">P4 ✓</td></tr>
+          <tr><td>Connector sentinel (proactive)</td><td><span class="dot g"></span>Live — awaiting connector creds</td><td style="color:var(--muted)">P5 ✓</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card gap">
+    <div class="card-hd">V1 → V2 at a glance</div>
+    <table>
+      <thead><tr><th>Dimension</th><th>V1 (today)</th><th>V2</th></tr></thead>
+      <tbody>
+        <tr><td>Per-message LLM</td><td style="color:var(--muted)">2 Sonnet tool loops, ~15–20 calls</td><td><strong>2 Gemini Flash calls</strong></td></tr>
+        <tr><td>Repeat detection</td><td style="color:var(--muted)">Broken — embeddings never written</td><td><strong>pgvector cosine, threshold 0.80</strong></td></tr>
+        <tr><td>Routing</td><td style="color:var(--muted)">Agent reasoning, opaque</td><td><strong>Python decision tree, unit-tested</strong></td></tr>
+        <tr><td>Databases</td><td style="color:var(--muted)">Neo4j + Postgres + DynamoDB</td><td><strong>Postgres + pgvector</strong></td></tr>
+        <tr><td>Replies</td><td style="color:var(--muted)">Live agent posts; hub drafts via weaker path</td><td><strong>One drafter, auto-send gated by test mode</strong></td></tr>
+        <tr><td>Guide suggestions</td><td style="color:var(--muted)">Manual button, from filenames</td><td><strong>Post-resolution, from thread + guide content</strong></td></tr>
+        <tr><td>Posture</td><td style="color:var(--muted)">Reactive only</td><td><strong>Reactive + proactive sentinel</strong></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card gap">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+      <div class="card-hd" style="margin-bottom:0">Live ClickUp Tasks</div>
+      <button class="rbtn" onclick="loadCU()">↻ Refresh</button>
+    </div>
+    <div id="cu-wrap"><div class="loading">Loading from ClickUp…</div></div>
+  </div>
+
+</div><!-- /overview -->
+
+
+<!-- ══════════════════════════════════════════════
+     PIPELINE
+══════════════════════════════════════════════ -->
+<div id="p-pipeline" class="panel">
+
+  <p style="font-size:12px;color:var(--muted);margin-bottom:14px;">
+    Every Slack message runs this linear pipeline. Exactly <strong>two LLM calls</strong> on the longest path — everything else is plain, testable Python.
+  </p>
+
+  <div class="cols2 gap">
+    <div class="card">
+      <div class="card-hd">Per-Message Steps</div>
+      <div class="step"><div class="step-num">1</div><div><strong>Ingest — ingest.py</strong><span>Store message with slack_ts, thread_ts, channel, user. Threads are first-class: a reply inherits its root's cluster.</span></div></div>
+      <div class="step"><div class="step-num">2</div><div><strong>Noise gate — noise.py</strong><span>Phrase/length heuristics. Noise is stored for dashboard visibility but goes no further. Zero cost.</span></div></div>
+      <div class="step"><div class="step-num">3</div><div><strong>Classify — classify.py · LLM 1</strong><span>One Gemini Flash call → strict JSON {intent, system_tag, entities}. Claude Haiku retries on failure or invalid JSON.</span></div></div>
+      <div class="step"><div class="step-num">4</div><div><strong>Match — matcher.py</strong><span>Voyage embed → pgvector cosine vs active cluster embeddings, intent-scoped. ≥ 0.80 attach · &lt; 0.80 new cluster. Deterministic.</span></div></div>
+      <div class="step"><div class="step-num">5</div><div><strong>Route — router.py</strong><span>The decision tree (right) as pure Python. Selects retrieval targets and reply template. Fully unit-tested.</span></div></div>
+      <div class="step"><div class="step-num">6</div><div><strong>Retrieve — retrieve.py</strong><span>pgvector search over guide chunks + resolved-cluster resolutions; ClickUp status via linked task. Every snippet carries its link.</span></div></div>
+      <div class="step"><div class="step-num">7</div><div><strong>Draft — drafter.py · LLM 2</strong><span>One Gemini Flash call: reply text (+ ClickUp task draft when the branch requires). Source link injected by code — never left to the LLM.</span></div></div>
+      <div class="step"><div class="step-num">8</div><div><strong>Send — sender.py</strong><span>Auto-post. Test mode → test user/channel. Production → thread reply via thread_ts. Every reply logged to the replies table.</span></div></div>
+    </div>
+
+    <div>
+      <div class="card gap">
+        <div class="card-hd">Routing Tree (router.py)</div>
+        <div class="bl"><span class="bl-num">🔇</span><span class="bl-title"><strong>Noise</strong> → stop. Stored for dashboard only.</span></div>
+        <div class="bl"><span class="bl-num">🔁</span><span class="bl-title"><strong>Repeated issue</strong> (match ≥ 0.80) → attach → retrieve resolution from guides + past threads → reply with source link. Nothing documented? Fall through to ClickUp branch.</span></div>
+        <div class="bl"><span class="bl-num">✅</span><span class="bl-title"><strong>Issue, task completed</strong> → reply explaining the fix + queue guide suggestion ("how it was resolved / how it works now").</span></div>
+        <div class="bl"><span class="bl-num">⏳</span><span class="bl-title"><strong>Issue, task open</strong> → reply with current status, assignee, last activity.</span></div>
+        <div class="bl"><span class="bl-num">🆕</span><span class="bl-title"><strong>Issue, no task</strong> → reply (acknowledge + next steps) AND draft ClickUp task. Guide suggestion only AFTER resolution, if still undocumented.</span></div>
+        <div class="bl"><span class="bl-num">💡</span><span class="bl-title"><strong>Feature request</strong> → ClickUp task (feature list) + acknowledgement reply with task link.</span></div>
+        <div class="bl"><span class="bl-num">❓</span><span class="bl-title"><strong>Question</strong> → search guides + past Slack threads + ClickUp (open & closed) → answer with best source link. Questions DO cluster, so recurrence is counted.</span></div>
+        <div class="bl"><span class="bl-num">📋</span><span class="bl-title"><strong>Update request</strong> → resolve target cluster/task → read ClickUp status → status update reply.</span></div>
+      </div>
+
+      <div class="card gap">
+        <div class="card-hd">Token Budget</div>
+        <table>
+          <thead><tr><th>Call</th><th>Model</th><th>Tokens in/out</th><th>When</th></tr></thead>
+          <tbody>
+            <tr><td>Classify</td><td>Gemini 2.5 Flash</td><td>≈ 500 / 80</td><td style="color:var(--muted)">Every non-noise msg</td></tr>
+            <tr><td>Draft reply (+ task)</td><td>Gemini 2.5 Flash</td><td>≈ 1,500 / 300</td><td style="color:var(--muted)">Every actionable msg</td></tr>
+            <tr><td>Guide suggestion</td><td>Claude Sonnet</td><td>≈ 4,000 / 800</td><td style="color:var(--muted)">Rare — on resolution</td></tr>
+            <tr><td>Sentinel checks</td><td>None</td><td>0</td><td style="color:var(--muted)">—</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <div class="card-hd">Background Workers (cron, not chat agents)</div>
+        <div class="sec" style="margin-bottom:8px">
+          <div class="sec-ico">🔄</div>
+          <div><strong>clickup_sync.py — every 15 min</strong>
+          <p>Pulls task statuses into the Postgres mirror. Detects transitions to <em>closed</em> → marks cluster resolved, captures the closing comment as resolution note. Weekly orphan reconciliation.</p></div>
+        </div>
+        <div class="sec" style="margin-bottom:0">
+          <div class="sec-ico">📚</div>
+          <div><strong>guides_worker.py — event + weekly</strong>
+          <p>On resolution of an undocumented cluster: drafts a guide suggestion from the full thread + resolution note + actual guide content (Claude Sonnet, one call). Weekly scan flags active clusters with ≥5 messages, ≥3 users, low retrieval confidence. Humans accept/dismiss in the Guides tab.</p></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div><!-- /pipeline -->
+
+
+<!-- ══════════════════════════════════════════════
+     ARCHITECTURE
+══════════════════════════════════════════════ -->
+<div id="p-arch" class="panel">
+
+  <div class="gap">
+    <div class="sec-hd">📡 Message Flow (reactive)</div>
+    <div class="mermaid-wrap">
+      <div class="mmd" style="text-align:left;display:inline-block">
+flowchart LR
+    A([👤 Slack]) -->|event| B[Dispatcher Lambda]
+    B -->|200 OK| A
+    B --> C[(SQS)]
+    C --> D[Pipeline Lambda]
+    D --> E{Noise gate}
+    E -->|noise| X[Store + stop]
+    E -->|signal| F[Classify · Gemini Flash]
+    F --> G[Match · pgvector cosine]
+    G --> H{Router · Python tree}
+    H --> I[Retrieve guides + history]
+    I --> J[Draft · Gemini Flash]
+    J --> K{Test mode?}
+    K -->|on| T([💬 Test channel])
+    K -->|off| R([💬 Client thread])
+    D <--> P[(Postgres + pgvector)]
+    I <--> U[ClickUp API]
+      </div>
+    </div>
+  </div>
+
+  <div class="gap">
+    <div class="sec-hd">🛰 Connector Sentinel (proactive)</div>
+    <div class="mermaid-wrap">
+      <div class="mmd" style="text-align:left;display:inline-block">
+flowchart LR
+    HS[HubSpot webhook] --> EV[Rule evaluator · pure code]
+    A1[Aloware poll 15-30 min] --> EV
+    A2[DocuSign poll] --> EV
+    A3[HumbleFax poll] --> EV
+    RB[(sentinel_rules)] --> EV
+    EV -->|pass / fail| RUNS[(sentinel_runs)]
+    EV -->|fail| AL([🚨 Slack alert to owner])
+    RUNS --> DASH[Sentinel dashboard tab]
+      </div>
+    </div>
+    <p style="font-size:11px;color:var(--muted);margin-top:8px">
+      Rules are declarative rows: "when [trigger in tool A], expect [state in tool B] within [N hours]" — authored in the dashboard from the contract-workflow SOPs (CCNC, MSMP, PPIPA, SigMD, Target Health, General LEAD). Evaluation costs zero tokens. New rules run in <strong>observe mode</strong> (dashboard only) for a week before Slack alerting is enabled.
+    </p>
+  </div>
+
+  <div class="gap">
+    <div class="sec-hd">🧱 Technology Stack — everything essential, nothing twice</div>
+    <div class="cols3">
+      <div class="stack">
+        <div class="stack-icon">⚡</div>
+        <div class="stack-name">AWS Lambda × 2 + SQS</div>
+        <div class="stack-role">Dispatcher (fast ACK &lt;200ms) + Pipeline (full flow). SQS decouples Slack's 3s timeout. Python 3.11.</div>
+        <div style="margin-top:6px"><span class="tag warn">AWS Serverless</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🧠</div>
+        <div class="stack-name">Gemini 2.5 Flash</div>
+        <div class="stack-role">Primary LLM — classify + draft. Strict JSON schema validation on every call. Cost-optimal for high-frequency small calls.</div>
+        <div style="margin-top:6px"><span class="tag pri">Primary</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🛟</div>
+        <div class="stack-name">Claude (fallback + Sonnet)</div>
+        <div class="stack-role">Haiku retries any failed/invalid Gemini call. Sonnet writes guide suggestions (rare, quality-critical). Ollama removed.</div>
+        <div style="margin-top:6px"><span class="tag pur">Anthropic</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🗄</div>
+        <div class="stack-name">Postgres + pgvector</div>
+        <div class="stack-role">The ONLY database. Messages, clusters (+embeddings), replies, guide chunks, suggestions, ClickUp mirror, entities, sentinel rules/runs, users, audit.</div>
+        <div style="margin-top:6px"><span class="tag ok">Single store</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🧭</div>
+        <div class="stack-name">Voyage voyage-2</div>
+        <div class="stack-role">1024-dim embeddings for messages, clusters and guide chunks. Cluster embedding refreshed every 5th attach (running centroid).</div>
+        <div style="margin-top:6px"><span class="tag pri">Embeddings</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">💬</div>
+        <div class="stack-name">Slack API</div>
+        <div class="stack-role">Signature-verified inbound events; replies via chat.postMessage. Test-mode flag routes ALL posts to the test channel until flipped.</div>
+        <div style="margin-top:6px"><span class="tag ok">In + Out (gated)</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">✅</div>
+        <div class="stack-name">ClickUp API</div>
+        <div class="stack-role">Task creation (one per cluster, DB-enforced) + read-only status sync every 15 min. Never modifies existing tasks.</div>
+        <div style="margin-top:6px"><span class="tag pri">Create + read</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🛰</div>
+        <div class="stack-name">Connector Sentinel</div>
+        <div class="stack-role">HubSpot webhook receiver + Aloware/DocuSign/HumbleFax pollers. Read-only SOP checks, zero LLM tokens, Slack alerts on failure.</div>
+        <div style="margin-top:6px"><span class="tag red">Proactive</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🔑</div>
+        <div class="stack-name">AWS Secrets Manager</div>
+        <div class="stack-role">Slack, Gemini, Anthropic, Voyage, ClickUp and connector credentials. Lazy-loaded, cached per Lambda instance.</div>
+        <div style="margin-top:6px"><span class="tag warn">AWS Secrets</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-hd">Retired in V2</div>
+    <table>
+      <thead><tr><th>Component</th><th>Replaced by</th></tr></thead>
+      <tbody>
+        <tr><td>Neo4j (clusters, edges)</td><td>Postgres tables + foreign keys</td></tr>
+        <tr><td>DynamoDB (entities, sessions, audit)</td><td>Postgres + nightly TTL-cleanup job</td></tr>
+        <tr><td>triage_handler.py + agentic_handler.py (Sonnet tool loops)</td><td>classify.py + router.py (deterministic)</td></tr>
+        <tr><td>intent_classifier.py + decompose keyword heuristics</td><td>One Gemini structured-classification call</td></tr>
+        <tr><td>Gemini → Haiku → Ollama fallback chain</td><td>Gemini → Claude, strict JSON validation</td></tr>
+        <tr><td>Hub's separate weak drafting path</td><td>Shared drafter.py — hub preview = what gets sent</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+</div><!-- /arch -->
+
+
+<!-- ══════════════════════════════════════════════
+     SECURITY
+══════════════════════════════════════════════ -->
+<div id="p-security" class="panel">
+  <div class="cols2">
+
+    <div>
+      <div class="sec-hd">🛡 Active Constraints</div>
+
+      <div class="sec">
+        <div class="sec-ico">🚦</div>
+        <div>
+          <strong>Test Mode — the single production gate</strong>
+          <p>Every Slack post (replies AND sentinel alerts) routes to the designated test user/channel until test mode is switched off in Channels settings. This is the only gate — there is no partial bypass.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🔗</div>
+        <div>
+          <strong>Source Link Required</strong>
+          <p>Every reply must carry a resource link (guide, Slack thread, or ClickUp task) injected by code from the retrieval result. If retrieval finds nothing verifiable, the reply escalates to a human instead of sending.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🚫</div>
+        <div>
+          <strong>ClickUp — Create Only</strong>
+          <p>The bot creates tasks (max one per cluster, enforced by a DB UNIQUE constraint) and reads status. It never modifies, comments on, or closes existing tasks.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🗑</div>
+        <div>
+          <strong>CRM Data Never Persisted</strong>
+          <p>Sentinel checks evaluate HubSpot / Aloware / DocuSign / HumbleFax conditions in place and store only pass/fail plus a minimal subject reference — never client records, never in logs.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🧾</div>
+        <div>
+          <strong>Strict JSON Validation</strong>
+          <p>Every LLM response is schema-validated. Invalid output triggers exactly one retry on Claude; both attempts are logged with model_used. No free-form LLM output enters the pipeline.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">📋</div>
+        <div>
+          <strong>Full Audit Trail</strong>
+          <p>The replies table logs every draft and send (text, source link, mode, model). audit_log covers all dashboard actions. Complete traceability of what the bot said and why.</p>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-hd">⚠️ Threat Model</div>
+
+      <div class="sec">
+        <div class="sec-ico">🎭</div>
+        <div>
+          <strong>Prompt Injection via Slack</strong>
+          <p class="medium">Risk: Low-Medium (reduced from V1). No tool loop exists to hijack — the LLM only classifies and drafts text. Router and all actions are deterministic code. Drafts still pass source-link enforcement before sending.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🗣</div>
+        <div>
+          <strong>Wrong Auto-Reply Sent</strong>
+          <p class="medium">Risk: Medium during hardening. <em>Mitigation:</em> test mode default; source-link requirement means unverifiable answers escalate; golden-set replay gate before production flip; full replies audit.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">💥</div>
+        <div>
+          <strong>ClickUp Task Flooding</strong>
+          <p class="medium">Risk: Low. One-task-per-cluster is a database constraint, and new clusters require a failed similarity match — repeated messages attach instead of creating.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">📉</div>
+        <div>
+          <strong>Migration Data Loss (Neo4j → Postgres)</strong>
+          <p class="medium">Risk: Medium, one-time. <em>Mitigation:</em> migration emits a verification report (row counts, orphan checks); Neo4j kept stopped-but-intact for 30 days.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🚨</div>
+        <div>
+          <strong>Sentinel False Positives</strong>
+          <p style="color:var(--muted)">Risk: Low. New rules run in observe mode (dashboard only) for one week per rule before Slack alerting is enabled.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🌐</div>
+        <div>
+          <strong>Connector API Rate Limits</strong>
+          <p style="color:var(--muted)">Risk: Low. Poll windows sized per API budget; sentinel reads batched per rule group; HubSpot load shifted to webhooks.</p>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div><!-- /security -->
+
+
+<!-- ══════════════════════════════════════════════
+     ROADMAP — V2 build phases
+══════════════════════════════════════════════ -->
+<div id="p-roadmap" class="panel">
+
+  <div class="card gap" style="padding:14px 16px">
+    <div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:8px;text-transform:uppercase;letter-spacing:.04em">V2 Build Progress — all 5 phases built · 24/27 tasks done · 3 remaining wait on external keys/creds</div>
+    <div style="display:flex;gap:3px">
+      <div style="flex:1;height:8px;background:#dbeafe;border-radius:4px;overflow:hidden"><div style="height:100%;width:100%;background:#2563eb;border-radius:4px"></div></div>
+      <div style="flex:1;height:8px;background:#dcfce7;border-radius:4px;overflow:hidden"><div style="height:100%;width:86%;background:#16a34a;border-radius:4px"></div></div>
+      <div style="flex:1;height:8px;background:#f3e8ff;border-radius:4px;overflow:hidden"><div style="height:100%;width:75%;background:#7c3aed;border-radius:4px"></div></div>
+      <div style="flex:1;height:8px;background:#fef3c7;border-radius:4px;overflow:hidden"><div style="height:100%;width:100%;background:#d97706;border-radius:4px"></div></div>
+      <div style="flex:1;height:8px;background:#fee2e2;border-radius:4px;overflow:hidden"><div style="height:100%;width:83%;background:#dc2626;border-radius:4px"></div></div>
+    </div>
+    <div style="display:flex;gap:3px;margin-top:5px">
+      <div style="flex:1;font-size:10px;color:#2563eb;font-weight:700">P1 Jul 20</div>
+      <div style="flex:1;font-size:10px;color:#16a34a;font-weight:700">P2 Jul 27</div>
+      <div style="flex:1;font-size:10px;color:#7c3aed;font-weight:700">P3 Aug 3</div>
+      <div style="flex:1;font-size:10px;color:#d97706;font-weight:700">P4 Aug 10</div>
+      <div style="flex:1;font-size:10px;color:#dc2626;font-weight:700">P5 Aug 17</div>
+    </div>
+  </div>
+
+  <!-- P1 -->
+  <div class="sp-card">
+    <div class="sp-hd">
+      <div class="sp-left">
+        <div class="sp-badge" style="background:#2563eb">P1</div>
+        <div>
+          <div style="font-weight:700;font-size:13px">Single Store + Working Similarity</div>
+          <div class="sp-meta">Completed Jul 14, 2026 — ahead of schedule · 135 clusters, 798 messages, 26 tasks, 26 suggestions migrated + embedded</div>
+        </div>
+      </div>
+      <span class="tag ok">✓ Complete</span>
+    </div>
+    <div class="sp-body">
+      <div class="sp-goal">✅ Accepted Jul 14: similarity search returns ranked matches (4/4 test queries) · hub + triage read Postgres (HTTP 200) · Neo4j stopped. Note: voyage-2 was sunset by Voyage — all embeddings now voyage-3.5 (guides need re-embedding, folded into P3 guide sync).</div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Create Postgres V2 schema — messages, clusters (+embedding), replies, guide_chunks, guide_suggestions, clickup_tasks, entity_profiles, sentinel_rules/runs, users, audit_log</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Migration script Neo4j → Postgres with row-count + orphan verification report</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Backfill cluster embeddings — batch Voyage embed of title + summary for all migrated clusters</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Port entity profiles, users, audit log from DynamoDB + nightly TTL-cleanup job</span><span class="p1lb">P1</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Point dashboard API reads at Postgres</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Stop Neo4j container — keep intact 30 days, then remove from docker-compose</span><span class="p1lb">P1</span></div>
+    </div>
+  </div>
+
+  <!-- P2 -->
+  <div class="sp-card">
+    <div class="sp-hd">
+      <div class="sp-left">
+        <div class="sp-badge" style="background:#16a34a">P2</div>
+        <div>
+          <div style="font-weight:700;font-size:13px">Background Workers (cron, not chat agents)</div>
+        <div class="sec" style="margin-bottom:8px">
+          <div class="sec-ico">🔄</div>
+          <div><strong>clickup_sync.py — every 15 min</strong>
+          <p>Pulls task statuses into the Postgres mirror. Detects transitions to <em>closed</em> → marks cluster resolved, captures the closing comment as resolution note. Weekly orphan reconciliation.</p></div>
+        </div>
+        <div class="sec" style="margin-bottom:0">
+          <div class="sec-ico">📚</div>
+          <div><strong>guides_worker.py — event + weekly</strong>
+          <p>On resolution of an undocumented cluster: drafts a guide suggestion from the full thread + resolution note + actual guide content (Claude Sonnet, one call). Weekly scan flags active clusters with ≥5 messages, ≥3 users, low retrieval confidence. Humans accept/dismiss in the Guides tab.</p></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div><!-- /pipeline -->
+
+
+<!-- ══════════════════════════════════════════════
+     ARCHITECTURE
+══════════════════════════════════════════════ -->
+<div id="p-arch" class="panel">
+
+  <div class="gap">
+    <div class="sec-hd">📡 Message Flow (reactive)</div>
+    <div class="mermaid-wrap">
+      <div class="mmd" style="text-align:left;display:inline-block">
+flowchart LR
+    A([👤 Slack]) -->|event| B[Dispatcher Lambda]
+    B -->|200 OK| A
+    B --> C[(SQS)]
+    C --> D[Pipeline Lambda]
+    D --> E{Noise gate}
+    E -->|noise| X[Store + stop]
+    E -->|signal| F[Classify · Gemini Flash]
+    F --> G[Match · pgvector cosine]
+    G --> H{Router · Python tree}
+    H --> I[Retrieve guides + history]
+    I --> J[Draft · Gemini Flash]
+    J --> K{Test mode?}
+    K -->|on| T([💬 Test channel])
+    K -->|off| R([💬 Client thread])
+    D <--> P[(Postgres + pgvector)]
+    I <--> U[ClickUp API]
+      </div>
+    </div>
+  </div>
+
+  <div class="gap">
+    <div class="sec-hd">🛰 Connector Sentinel (proactive)</div>
+    <div class="mermaid-wrap">
+      <div class="mmd" style="text-align:left;display:inline-block">
+flowchart LR
+    HS[HubSpot webhook] --> EV[Rule evaluator · pure code]
+    A1[Aloware poll 15-30 min] --> EV
+    A2[DocuSign poll] --> EV
+    A3[HumbleFax poll] --> EV
+    RB[(sentinel_rules)] --> EV
+    EV -->|pass / fail| RUNS[(sentinel_runs)]
+    EV -->|fail| AL([🚨 Slack alert to owner])
+    RUNS --> DASH[Sentinel dashboard tab]
+      </div>
+    </div>
+    <p style="font-size:11px;color:var(--muted);margin-top:8px">
+      Rules are declarative rows: "when [trigger in tool A], expect [state in tool B] within [N hours]" — authored in the dashboard from the contract-workflow SOPs (CCNC, MSMP, PPIPA, SigMD, Target Health, General LEAD). Evaluation costs zero tokens. New rules run in <strong>observe mode</strong> (dashboard only) for a week before Slack alerting is enabled.
+    </p>
+  </div>
+
+  <div class="gap">
+    <div class="sec-hd">🧱 Technology Stack — everything essential, nothing twice</div>
+    <div class="cols3">
+      <div class="stack">
+        <div class="stack-icon">⚡</div>
+        <div class="stack-name">AWS Lambda × 2 + SQS</div>
+        <div class="stack-role">Dispatcher (fast ACK &lt;200ms) + Pipeline (full flow). SQS decouples Slack's 3s timeout. Python 3.11.</div>
+        <div style="margin-top:6px"><span class="tag warn">AWS Serverless</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🧠</div>
+        <div class="stack-name">Gemini 2.5 Flash</div>
+        <div class="stack-role">Primary LLM — classify + draft. Strict JSON schema validation on every call. Cost-optimal for high-frequency small calls.</div>
+        <div style="margin-top:6px"><span class="tag pri">Primary</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🛟</div>
+        <div class="stack-name">Claude (fallback + Sonnet)</div>
+        <div class="stack-role">Haiku retries any failed/invalid Gemini call. Sonnet writes guide suggestions (rare, quality-critical). Ollama removed.</div>
+        <div style="margin-top:6px"><span class="tag pur">Anthropic</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🗄</div>
+        <div class="stack-name">Postgres + pgvector</div>
+        <div class="stack-role">The ONLY database. Messages, clusters (+embeddings), replies, guide chunks, suggestions, ClickUp mirror, entities, sentinel rules/runs, users, audit.</div>
+        <div style="margin-top:6px"><span class="tag ok">Single store</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🧭</div>
+        <div class="stack-name">Voyage voyage-2</div>
+        <div class="stack-role">1024-dim embeddings for messages, clusters and guide chunks. Cluster embedding refreshed every 5th attach (running centroid).</div>
+        <div style="margin-top:6px"><span class="tag pri">Embeddings</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">💬</div>
+        <div class="stack-name">Slack API</div>
+        <div class="stack-role">Signature-verified inbound events; replies via chat.postMessage. Test-mode flag routes ALL posts to the test channel until flipped.</div>
+        <div style="margin-top:6px"><span class="tag ok">In + Out (gated)</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">✅</div>
+        <div class="stack-name">ClickUp API</div>
+        <div class="stack-role">Task creation (one per cluster, DB-enforced) + read-only status sync every 15 min. Never modifies existing tasks.</div>
+        <div style="margin-top:6px"><span class="tag pri">Create + read</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🛰</div>
+        <div class="stack-name">Connector Sentinel</div>
+        <div class="stack-role">HubSpot webhook receiver + Aloware/DocuSign/HumbleFax pollers. Read-only SOP checks, zero LLM tokens, Slack alerts on failure.</div>
+        <div style="margin-top:6px"><span class="tag red">Proactive</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🔑</div>
+        <div class="stack-name">AWS Secrets Manager</div>
+        <div class="stack-role">Slack, Gemini, Anthropic, Voyage, ClickUp and connector credentials. Lazy-loaded, cached per Lambda instance.</div>
+        <div style="margin-top:6px"><span class="tag warn">AWS Secrets</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-hd">Retired in V2</div>
+    <table>
+      <thead><tr><th>Component</th><th>Replaced by</th></tr></thead>
+      <tbody>
+        <tr><td>Neo4j (clusters, edges)</td><td>Postgres tables + foreign keys</td></tr>
+        <tr><td>DynamoDB (entities, sessions, audit)</td><td>Postgres + nightly TTL-cleanup job</td></tr>
+        <tr><td>triage_handler.py + agentic_handler.py (Sonnet tool loops)</td><td>classify.py + router.py (deterministic)</td></tr>
+        <tr><td>intent_classifier.py + decompose keyword heuristics</td><td>One Gemini structured-classification call</td></tr>
+        <tr><td>Gemini → Haiku → Ollama fallback chain</td><td>Gemini → Claude, strict JSON validation</td></tr>
+        <tr><td>Hub's separate weak drafting path</td><td>Shared drafter.py — hub preview = what gets sent</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+</div><!-- /arch -->
+
+
+<!-- ══════════════════════════════════════════════
+     SECURITY
+══════════════════════════════════════════════ -->
+<div id="p-security" class="panel">
+  <div class="cols2">
+
+    <div>
+      <div class="sec-hd">🛡 Active Constraints</div>
+
+      <div class="sec">
+        <div class="sec-ico">🚦</div>
+        <div>
+          <strong>Test Mode — the single production gate</strong>
+          <p>Every Slack post (replies AND sentinel alerts) routes to the designated test user/channel until test mode is switched off in Channels settings. This is the only gate — there is no partial bypass.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🔗</div>
+        <div>
+          <strong>Source Link Required</strong>
+          <p>Every reply must carry a resource link (guide, Slack thread, or ClickUp task) injected by code from the retrieval result. If retrieval finds nothing verifiable, the reply escalates to a human instead of sending.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🚫</div>
+        <div>
+          <strong>ClickUp — Create Only</strong>
+          <p>The bot creates tasks (max one per cluster, enforced by a DB UNIQUE constraint) and reads status. It never modifies, comments on, or closes existing tasks.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🗑</div>
+        <div>
+          <strong>CRM Data Never Persisted</strong>
+          <p>Sentinel checks evaluate HubSpot / Aloware / DocuSign / HumbleFax conditions in place and store only pass/fail plus a minimal subject reference — never client records, never in logs.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🧾</div>
+        <div>
+          <strong>Strict JSON Validation</strong>
+          <p>Every LLM response is schema-validated. Invalid output triggers exactly one retry on Claude; both attempts are logged with model_used. No free-form LLM output enters the pipeline.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">📋</div>
+        <div>
+          <strong>Full Audit Trail</strong>
+          <p>The replies table logs every draft and send (text, source link, mode, model). audit_log covers all dashboard actions. Complete traceability of what the bot said and why.</p>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-hd">⚠️ Threat Model</div>
+
+      <div class="sec">
+        <div class="sec-ico">🎭</div>
+        <div>
+          <strong>Prompt Injection via Slack</strong>
+          <p class="medium">Risk: Low-Medium (reduced from V1). No tool loop exists to hijack — the LLM only classifies and drafts text. Router and all actions are deterministic code. Drafts still pass source-link enforcement before sending.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🗣</div>
+        <div>
+          <strong>Wrong Auto-Reply Sent</strong>
+          <p class="medium">Risk: Medium during hardening. <em>Mitigation:</em> test mode default; source-link requirement means unverifiable answers escalate; golden-set replay gate before production flip; full replies audit.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">💥</div>
+        <div>
+          <strong>ClickUp Task Flooding</strong>
+          <p class="medium">Risk: Low. One-task-per-cluster is a database constraint, and new clusters require a failed similarity match — repeated messages attach instead of creating.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">📉</div>
+        <div>
+          <strong>Migration Data Loss (Neo4j → Postgres)</strong>
+          <p class="medium">Risk: Medium, one-time. <em>Mitigation:</em> migration emits a verification report (row counts, orphan checks); Neo4j kept stopped-but-intact for 30 days.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🚨</div>
+        <div>
+          <strong>Sentinel False Positives</strong>
+          <p style="color:var(--muted)">Risk: Low. New rules run in observe mode (dashboard only) for one week per rule before Slack alerting is enabled.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🌐</div>
+        <div>
+          <strong>Connector API Rate Limits</strong>
+          <p style="color:var(--muted)">Risk: Low. Poll windows sized per API budget; sentinel reads batched per rule group; HubSpot load shifted to webhooks.</p>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div><!-- /security -->
+
+
+<!-- ══════════════════════════════════════════════
+     ROADMAP — V2 build phases
+══════════════════════════════════════════════ -->
+<div id="p-roadmap" class="panel">
+
+  <div class="card gap" style="padding:14px 16px">
+    <div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:8px;text-transform:uppercase;letter-spacing:.04em">V2 Build Progress — all 5 phases built · 24/27 tasks done · 3 remaining wait on external keys/creds</div>
+    <div style="display:flex;gap:3px">
+      <div style="flex:1;height:8px;background:#dbeafe;border-radius:4px;overflow:hidden"><div style="height:100%;width:100%;background:#2563eb;border-radius:4px"></div></div>
+      <div style="flex:1;height:8px;background:#dcfce7;border-radius:4px;overflow:hidden"><div style="height:100%;width:86%;background:#16a34a;border-radius:4px"></div></div>
+      <div style="flex:1;height:8px;background:#f3e8ff;border-radius:4px;overflow:hidden"><div style="height:100%;width:75%;background:#7c3aed;border-radius:4px"></div></div>
+      <div style="flex:1;height:8px;background:#fef3c7;border-radius:4px;overflow:hidden"><div style="height:100%;width:100%;background:#d97706;border-radius:4px"></div></div>
+      <div style="flex:1;height:8px;background:#fee2e2;border-radius:4px;overflow:hidden"><div style="height:100%;width:83%;background:#dc2626;border-radius:4px"></div></div>
+    </div>
+    <div style="display:flex;gap:3px;margin-top:5px">
+      <div style="flex:1;font-size:10px;color:#2563eb;font-weight:700">P1 Jul 20</div>
+      <div style="flex:1;font-size:10px;color:#16a34a;font-weight:700">P2 Jul 27</div>
+      <div style="flex:1;font-size:10px;color:#7c3aed;font-weight:700">P3 Aug 3</div>
+      <div style="flex:1;font-size:10px;color:#d97706;font-weight:700">P4 Aug 10</div>
+      <div style="flex:1;font-size:10px;color:#dc2626;font-weight:700">P5 Aug 17</div>
+    </div>
+  </div>
+
+  <!-- P1 -->
+  <div class="sp-card">
+    <div class="sp-hd">
+      <div class="sp-left">
+        <div class="sp-badge" style="background:#2563eb">P1</div>
+        <div>
+          <div style="font-weight:700;font-size:13px">Single Store + Working Similarity</div>
+          <div class="sp-meta">Completed Jul 14, 2026 — ahead of schedule · 135 clusters, 798 messages, 26 tasks, 26 suggestions migrated + embedded</div>
+        </div>
+      </div>
+      <span class="tag ok">✓ Complete</span>
+    </div>
+    <div class="sp-body">
+      <div class="sp-goal">✅ Accepted Jul 14: similarity search returns ranked matches (4/4 test queries) · hub + triage read Postgres (HTTP 200) · Neo4j stopped. Note: voyage-2 was sunset by Voyage — all embeddings now voyage-3.5 (guides need re-embedding, folded into P3 guide sync).</div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Create Postgres V2 schema — messages, clusters (+embedding), replies, guide_chunks, guide_suggestions, clickup_tasks, entity_profiles, sentinel_rules/runs, users, audit_log</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Migration script Neo4j → Postgres with row-count + orphan verification report</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Backfill cluster embeddings — batch Voyage embed of title + summary for all migrated clusters</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Port entity profiles, users, audit log from DynamoDB + nightly TTL-cleanup job</span><span class="p1lb">P1</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Point dashboard API reads at Postgres</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Stop Neo4j container — keep intact 30 days, then remove from docker-compose</span><span class="p1lb">P1</span></div>
+    </div>
+  </div>
+
+  <!-- P2 -->
+  <div class="sp-card">
+    <div class="sp-hd">
+      <div class="sp-left">
+        <div class="sp-badge" style="background:#16a34a">P2</div>
+        <div>
+          <div style="font-weight:700;font-size:13px">Pipeline V2 in Test Mode</div>
+          <div class="sp-meta">Built Jul 14 — ahead of schedule · agent loops deleted · 27/27 unit tests green · replay needs a working LLM key</div>
+        </div>
+      </div>
+      <span class="tag warn">⟳ 6 of 7 done</span>
+    </div>
+    <div class="sp-body">
+      <div class="sp-goal">🎯 Accept when: golden-set replay of 50 messages routes every branch correctly · every reply has a source link · p95 &lt; 10 s. <strong>Status:</strong> replay ran 3× on real history (incl. live Gemini): 0 errors across all runs, true p95 2.4s, 100% source-link coverage, correct classification/drafting while quota lasted, graceful degradation when it ran out. Found+fixed: LLM output budget too small for gemini-2.5-flash thinking (now 4096). <strong>Production blocker: Gemini FREE tier (250 req/day) cannot sustain live traffic — upgrade to paid Gemini tier and/or set a real ANTHROPIC_API_KEY for the fallback.</strong></div>
+      <div class="sp-task"><div class="chk"></div><span>classify.py — Gemini Flash structured classification, strict JSON schema, Claude fallback</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk"></div><span>matcher.py — Voyage embed + pgvector cosine match, threshold 0.80, intent-scoped</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk"></div><span>router.py — full decision tree + unit tests covering every branch</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk"></div><span>retrieve.py + drafter.py — one drafting path (pipeline AND dashboard), source link injected by code</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk"></div><span>sender.py — test-mode-aware auto-send + replies table logging</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk"></div><span>Delete triage_handler, agentic_handler, tool_orchestrator, intent_classifier; slim call_llm to Gemini → Claude</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk"></div><span>Golden-set replay — 50 historical messages, branch accuracy report + latency check</span><span class="p0lb">P0</span></div>
+    </div>
+  </div>
+
+  <!-- P3 -->
+  <div class="sp-card">
+    <div class="sp-hd">
+      <div class="sp-left">
+        <div class="sp-badge" style="background:#7c3aed">P3</div>
+        <div>
+          <div style="font-weight:700;font-size:13px">Background Workers</div>
+          <div class="sp-meta">Built Jul 14 — ahead of schedule · sync verified against live ClickUp · resolution-event test PASS</div>
+        </div>
+      </div>
+      <span class="tag warn">⟳ 3 of 4 done</span>
+    </div>
+    <div class="sp-body">
+      <div class="sp-goal">🎯 Accept when: closing a ClickUp task marks its cluster resolved within 15 min and produces a suggestion draft if undocumented · accepting a suggestion marks the cluster documented. <strong>Status:</strong> sync + resolution event verified live (controlled test: PASS, real ClickUp data, resolution note captured); workers run on a 15-min in-app loop (WORKERS_ENABLED env). Suggestion drafting retries automatically once an LLM key works.</div>
+      <div class="sp-task"><div class="chk done">✓</div><span>clickup_sync.py — 15-min status sync, resolution events, resolution-note capture, weekly orphan reconciliation</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>guides_worker.py — post-resolution suggestion (full thread + guide content, Sonnet) + weekly gap scan (no LLM)</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Suggestion review flow in Guides tab — accept / dismiss, accept sets documented flag</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk"></div><span>End-to-end acceptance test on staging</span><span class="p1lb">P1</span></div>
+    </div>
+  </div>
+
+  <!-- P4 -->
+  <div class="sp-card">
+    <div class="sp-hd">
+      <div class="sp-left">
+        <div class="sp-badge" style="background:#d97706">P4</div>
+        <div>
+          <div style="font-weight:700;font-size:13px">Connector Sentinel (proactive)</div>
+    <div class="mermaid-wrap">
+      <div class="mmd" style="text-align:left;display:inline-block">
+flowchart LR
+    HS[HubSpot webhook] --> EV[Rule evaluator · pure code]
+    A1[Aloware poll 15-30 min] --> EV
+    A2[DocuSign poll] --> EV
+    A3[HumbleFax poll] --> EV
+    RB[(sentinel_rules)] --> EV
+    EV -->|pass / fail| RUNS[(sentinel_runs)]
+    EV -->|fail| AL([🚨 Slack alert to owner])
+    RUNS --> DASH[Sentinel dashboard tab]
+      </div>
+    </div>
+    <p style="font-size:11px;color:var(--muted);margin-top:8px">
+      Rules are declarative rows: "when [trigger in tool A], expect [state in tool B] within [N hours]" — authored in the dashboard from the contract-workflow SOPs (CCNC, MSMP, PPIPA, SigMD, Target Health, General LEAD). Evaluation costs zero tokens. New rules run in <strong>observe mode</strong> (dashboard only) for a week before Slack alerting is enabled.
+    </p>
+  </div>
+
+  <div class="gap">
+    <div class="sec-hd">🧱 Technology Stack — everything essential, nothing twice</div>
+    <div class="cols3">
+      <div class="stack">
+        <div class="stack-icon">⚡</div>
+        <div class="stack-name">AWS Lambda × 2 + SQS</div>
+        <div class="stack-role">Dispatcher (fast ACK &lt;200ms) + Pipeline (full flow). SQS decouples Slack's 3s timeout. Python 3.11.</div>
+        <div style="margin-top:6px"><span class="tag warn">AWS Serverless</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🧠</div>
+        <div class="stack-name">Gemini 2.5 Flash</div>
+        <div class="stack-role">Primary LLM — classify + draft. Strict JSON schema validation on every call. Cost-optimal for high-frequency small calls.</div>
+        <div style="margin-top:6px"><span class="tag pri">Primary</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🛟</div>
+        <div class="stack-name">Claude (fallback + Sonnet)</div>
+        <div class="stack-role">Haiku retries any failed/invalid Gemini call. Sonnet writes guide suggestions (rare, quality-critical). Ollama removed.</div>
+        <div style="margin-top:6px"><span class="tag pur">Anthropic</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🗄</div>
+        <div class="stack-name">Postgres + pgvector</div>
+        <div class="stack-role">The ONLY database. Messages, clusters (+embeddings), replies, guide chunks, suggestions, ClickUp mirror, entities, sentinel rules/runs, users, audit.</div>
+        <div style="margin-top:6px"><span class="tag ok">Single store</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🧭</div>
+        <div class="stack-name">Voyage voyage-2</div>
+        <div class="stack-role">1024-dim embeddings for messages, clusters and guide chunks. Cluster embedding refreshed every 5th attach (running centroid).</div>
+        <div style="margin-top:6px"><span class="tag pri">Embeddings</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">💬</div>
+        <div class="stack-name">Slack API</div>
+        <div class="stack-role">Signature-verified inbound events; replies via chat.postMessage. Test-mode flag routes ALL posts to the test channel until flipped.</div>
+        <div style="margin-top:6px"><span class="tag ok">In + Out (gated)</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">✅</div>
+        <div class="stack-name">ClickUp API</div>
+        <div class="stack-role">Task creation (one per cluster, DB-enforced) + read-only status sync every 15 min. Never modifies existing tasks.</div>
+        <div style="margin-top:6px"><span class="tag pri">Create + read</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🛰</div>
+        <div class="stack-name">Connector Sentinel</div>
+        <div class="stack-role">HubSpot webhook receiver + Aloware/DocuSign/HumbleFax pollers. Read-only SOP checks, zero LLM tokens, Slack alerts on failure.</div>
+        <div style="margin-top:6px"><span class="tag red">Proactive</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🔑</div>
+        <div class="stack-name">AWS Secrets Manager</div>
+        <div class="stack-role">Slack, Gemini, Anthropic, Voyage, ClickUp and connector credentials. Lazy-loaded, cached per Lambda instance.</div>
+        <div style="margin-top:6px"><span class="tag warn">AWS Secrets</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-hd">Retired in V2</div>
+    <table>
+      <thead><tr><th>Component</th><th>Replaced by</th></tr></thead>
+      <tbody>
+        <tr><td>Neo4j (clusters, edges)</td><td>Postgres tables + foreign keys</td></tr>
+        <tr><td>DynamoDB (entities, sessions, audit)</td><td>Postgres + nightly TTL-cleanup job</td></tr>
+        <tr><td>triage_handler.py + agentic_handler.py (Sonnet tool loops)</td><td>classify.py + router.py (deterministic)</td></tr>
+        <tr><td>intent_classifier.py + decompose keyword heuristics</td><td>One Gemini structured-classification call</td></tr>
+        <tr><td>Gemini → Haiku → Ollama fallback chain</td><td>Gemini → Claude, strict JSON validation</td></tr>
+        <tr><td>Hub's separate weak drafting path</td><td>Shared drafter.py — hub preview = what gets sent</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+</div><!-- /arch -->
+
+
+<!-- ══════════════════════════════════════════════
+     SECURITY
+══════════════════════════════════════════════ -->
+<div id="p-security" class="panel">
+  <div class="cols2">
+
+    <div>
+      <div class="sec-hd">🛡 Active Constraints</div>
+
+      <div class="sec">
+        <div class="sec-ico">🚦</div>
+        <div>
+          <strong>Test Mode — the single production gate</strong>
+          <p>Every Slack post (replies AND sentinel alerts) routes to the designated test user/channel until test mode is switched off in Channels settings. This is the only gate — there is no partial bypass.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🔗</div>
+        <div>
+          <strong>Source Link Required</strong>
+          <p>Every reply must carry a resource link (guide, Slack thread, or ClickUp task) injected by code from the retrieval result. If retrieval finds nothing verifiable, the reply escalates to a human instead of sending.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🚫</div>
+        <div>
+          <strong>ClickUp — Create Only</strong>
+          <p>The bot creates tasks (max one per cluster, enforced by a DB UNIQUE constraint) and reads status. It never modifies, comments on, or closes existing tasks.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🗑</div>
+        <div>
+          <strong>CRM Data Never Persisted</strong>
+          <p>Sentinel checks evaluate HubSpot / Aloware / DocuSign / HumbleFax conditions in place and store only pass/fail plus a minimal subject reference — never client records, never in logs.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🧾</div>
+        <div>
+          <strong>Strict JSON Validation</strong>
+          <p>Every LLM response is schema-validated. Invalid output triggers exactly one retry on Claude; both attempts are logged with model_used. No free-form LLM output enters the pipeline.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">📋</div>
+        <div>
+          <strong>Full Audit Trail</strong>
+          <p>The replies table logs every draft and send (text, source link, mode, model). audit_log covers all dashboard actions. Complete traceability of what the bot said and why.</p>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-hd">⚠️ Threat Model</div>
+
+      <div class="sec">
+        <div class="sec-ico">🎭</div>
+        <div>
+          <strong>Prompt Injection via Slack</strong>
+          <p class="medium">Risk: Low-Medium (reduced from V1). No tool loop exists to hijack — the LLM only classifies and drafts text. Router and all actions are deterministic code. Drafts still pass source-link enforcement before sending.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🗣</div>
+        <div>
+          <strong>Wrong Auto-Reply Sent</strong>
+          <p class="medium">Risk: Medium during hardening. <em>Mitigation:</em> test mode default; source-link requirement means unverifiable answers escalate; golden-set replay gate before production flip; full replies audit.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">💥</div>
+        <div>
+          <strong>ClickUp Task Flooding</strong>
+          <p class="medium">Risk: Low. One-task-per-cluster is a database constraint, and new clusters require a failed similarity match — repeated messages attach instead of creating.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">📉</div>
+        <div>
+          <strong>Migration Data Loss (Neo4j → Postgres)</strong>
+          <p class="medium">Risk: Medium, one-time. <em>Mitigation:</em> migration emits a verification report (row counts, orphan checks); Neo4j kept stopped-but-intact for 30 days.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🚨</div>
+        <div>
+          <strong>Sentinel False Positives</strong>
+          <p style="color:var(--muted)">Risk: Low. New rules run in observe mode (dashboard only) for one week per rule before Slack alerting is enabled.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🌐</div>
+        <div>
+          <strong>Connector API Rate Limits</strong>
+          <p style="color:var(--muted)">Risk: Low. Poll windows sized per API budget; sentinel reads batched per rule group; HubSpot load shifted to webhooks.</p>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div><!-- /security -->
+
+
+<!-- ══════════════════════════════════════════════
+     ROADMAP — V2 build phases
+══════════════════════════════════════════════ -->
+<div id="p-roadmap" class="panel">
+
+  <div class="card gap" style="padding:14px 16px">
+    <div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:8px;text-transform:uppercase;letter-spacing:.04em">V2 Build Progress — all 5 phases built · 24/27 tasks done · 3 remaining wait on external keys/creds</div>
+    <div style="display:flex;gap:3px">
+      <div style="flex:1;height:8px;background:#dbeafe;border-radius:4px;overflow:hidden"><div style="height:100%;width:100%;background:#2563eb;border-radius:4px"></div></div>
+      <div style="flex:1;height:8px;background:#dcfce7;border-radius:4px;overflow:hidden"><div style="height:100%;width:86%;background:#16a34a;border-radius:4px"></div></div>
+      <div style="flex:1;height:8px;background:#f3e8ff;border-radius:4px;overflow:hidden"><div style="height:100%;width:75%;background:#7c3aed;border-radius:4px"></div></div>
+      <div style="flex:1;height:8px;background:#fef3c7;border-radius:4px;overflow:hidden"><div style="height:100%;width:100%;background:#d97706;border-radius:4px"></div></div>
+      <div style="flex:1;height:8px;background:#fee2e2;border-radius:4px;overflow:hidden"><div style="height:100%;width:83%;background:#dc2626;border-radius:4px"></div></div>
+    </div>
+    <div style="display:flex;gap:3px;margin-top:5px">
+      <div style="flex:1;font-size:10px;color:#2563eb;font-weight:700">P1 Jul 20</div>
+      <div style="flex:1;font-size:10px;color:#16a34a;font-weight:700">P2 Jul 27</div>
+      <div style="flex:1;font-size:10px;color:#7c3aed;font-weight:700">P3 Aug 3</div>
+      <div style="flex:1;font-size:10px;color:#d97706;font-weight:700">P4 Aug 10</div>
+      <div style="flex:1;font-size:10px;color:#dc2626;font-weight:700">P5 Aug 17</div>
+    </div>
+  </div>
+
+  <!-- P1 -->
+  <div class="sp-card">
+    <div class="sp-hd">
+      <div class="sp-left">
+        <div class="sp-badge" style="background:#2563eb">P1</div>
+        <div>
+          <div style="font-weight:700;font-size:13px">Single Store + Working Similarity</div>
+          <div class="sp-meta">Completed Jul 14, 2026 — ahead of schedule · 135 clusters, 798 messages, 26 tasks, 26 suggestions migrated + embedded</div>
+        </div>
+      </div>
+      <span class="tag ok">✓ Complete</span>
+    </div>
+    <div class="sp-body">
+      <div class="sp-goal">✅ Accepted Jul 14: similarity search returns ranked matches (4/4 test queries) · hub + triage read Postgres (HTTP 200) · Neo4j stopped. Note: voyage-2 was sunset by Voyage — all embeddings now voyage-3.5 (guides need re-embedding, folded into P3 guide sync).</div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Create Postgres V2 schema — messages, clusters (+embedding), replies, guide_chunks, guide_suggestions, clickup_tasks, entity_profiles, sentinel_rules/runs, users, audit_log</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Migration script Neo4j → Postgres with row-count + orphan verification report</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Backfill cluster embeddings — batch Voyage embed of title + summary for all migrated clusters</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Port entity profiles, users, audit log from DynamoDB + nightly TTL-cleanup job</span><span class="p1lb">P1</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Point dashboard API reads at Postgres</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Stop Neo4j container — keep intact 30 days, then remove from docker-compose</span><span class="p1lb">P1</span></div>
+    </div>
+  </div>
+
+  <!-- P2 -->
+  <div class="sp-card">
+    <div class="sp-hd">
+      <div class="sp-left">
+        <div class="sp-badge" style="background:#16a34a">P2</div>
+        <div>
+          <div style="font-weight:700;font-size:13px">Background Workers (cron, not chat agents)</div>
+        <div class="sec" style="margin-bottom:8px">
+          <div class="sec-ico">🔄</div>
+          <div><strong>clickup_sync.py — every 15 min</strong>
+          <p>Pulls task statuses into the Postgres mirror. Detects transitions to <em>closed</em> → marks cluster resolved, captures the closing comment as resolution note. Weekly orphan reconciliation.</p></div>
+        </div>
+        <div class="sec" style="margin-bottom:0">
+          <div class="sec-ico">📚</div>
+          <div><strong>guides_worker.py — event + weekly</strong>
+          <p>On resolution of an undocumented cluster: drafts a guide suggestion from the full thread + resolution note + actual guide content (Claude Sonnet, one call). Weekly scan flags active clusters with ≥5 messages, ≥3 users, low retrieval confidence. Humans accept/dismiss in the Guides tab.</p></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div><!-- /pipeline -->
+
+
+<!-- ══════════════════════════════════════════════
+     ARCHITECTURE
+══════════════════════════════════════════════ -->
+<div id="p-arch" class="panel">
+
+  <div class="gap">
+    <div class="sec-hd">📡 Message Flow (reactive)</div>
+    <div class="mermaid-wrap">
+      <div class="mmd" style="text-align:left;display:inline-block">
+flowchart LR
+    A([👤 Slack]) -->|event| B[Dispatcher Lambda]
+    B -->|200 OK| A
+    B --> C[(SQS)]
+    C --> D[Pipeline Lambda]
+    D --> E{Noise gate}
+    E -->|noise| X[Store + stop]
+    E -->|signal| F[Classify · Gemini Flash]
+    F --> G[Match · pgvector cosine]
+    G --> H{Router · Python tree}
+    H --> I[Retrieve guides + history]
+    I --> J[Draft · Gemini Flash]
+    J --> K{Test mode?}
+    K -->|on| T([💬 Test channel])
+    K -->|off| R([💬 Client thread])
+    D <--> P[(Postgres + pgvector)]
+    I <--> U[ClickUp API]
+      </div>
+    </div>
+  </div>
+
+  <div class="gap">
+    <div class="sec-hd">🛰 Connector Sentinel (proactive)</div>
+    <div class="mermaid-wrap">
+      <div class="mmd" style="text-align:left;display:inline-block">
+flowchart LR
+    HS[HubSpot webhook] --> EV[Rule evaluator · pure code]
+    A1[Aloware poll 15-30 min] --> EV
+    A2[DocuSign poll] --> EV
+    A3[HumbleFax poll] --> EV
+    RB[(sentinel_rules)] --> EV
+    EV -->|pass / fail| RUNS[(sentinel_runs)]
+    EV -->|fail| AL([🚨 Slack alert to owner])
+    RUNS --> DASH[Sentinel dashboard tab]
+      </div>
+    </div>
+    <p style="font-size:11px;color:var(--muted);margin-top:8px">
+      Rules are declarative rows: "when [trigger in tool A], expect [state in tool B] within [N hours]" — authored in the dashboard from the contract-workflow SOPs (CCNC, MSMP, PPIPA, SigMD, Target Health, General LEAD). Evaluation costs zero tokens. New rules run in <strong>observe mode</strong> (dashboard only) for a week before Slack alerting is enabled.
+    </p>
+  </div>
+
+  <div class="gap">
+    <div class="sec-hd">🧱 Technology Stack — everything essential, nothing twice</div>
+    <div class="cols3">
+      <div class="stack">
+        <div class="stack-icon">⚡</div>
+        <div class="stack-name">AWS Lambda × 2 + SQS</div>
+        <div class="stack-role">Dispatcher (fast ACK &lt;200ms) + Pipeline (full flow). SQS decouples Slack's 3s timeout. Python 3.11.</div>
+        <div style="margin-top:6px"><span class="tag warn">AWS Serverless</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🧠</div>
+        <div class="stack-name">Gemini 2.5 Flash</div>
+        <div class="stack-role">Primary LLM — classify + draft. Strict JSON schema validation on every call. Cost-optimal for high-frequency small calls.</div>
+        <div style="margin-top:6px"><span class="tag pri">Primary</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🛟</div>
+        <div class="stack-name">Claude (fallback + Sonnet)</div>
+        <div class="stack-role">Haiku retries any failed/invalid Gemini call. Sonnet writes guide suggestions (rare, quality-critical). Ollama removed.</div>
+        <div style="margin-top:6px"><span class="tag pur">Anthropic</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🗄</div>
+        <div class="stack-name">Postgres + pgvector</div>
+        <div class="stack-role">The ONLY database. Messages, clusters (+embeddings), replies, guide chunks, suggestions, ClickUp mirror, entities, sentinel rules/runs, users, audit.</div>
+        <div style="margin-top:6px"><span class="tag ok">Single store</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🧭</div>
+        <div class="stack-name">Voyage voyage-2</div>
+        <div class="stack-role">1024-dim embeddings for messages, clusters and guide chunks. Cluster embedding refreshed every 5th attach (running centroid).</div>
+        <div style="margin-top:6px"><span class="tag pri">Embeddings</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">💬</div>
+        <div class="stack-name">Slack API</div>
+        <div class="stack-role">Signature-verified inbound events; replies via chat.postMessage. Test-mode flag routes ALL posts to the test channel until flipped.</div>
+        <div style="margin-top:6px"><span class="tag ok">In + Out (gated)</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">✅</div>
+        <div class="stack-name">ClickUp API</div>
+        <div class="stack-role">Task creation (one per cluster, DB-enforced) + read-only status sync every 15 min. Never modifies existing tasks.</div>
+        <div style="margin-top:6px"><span class="tag pri">Create + read</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🛰</div>
+        <div class="stack-name">Connector Sentinel</div>
+        <div class="stack-role">HubSpot webhook receiver + Aloware/DocuSign/HumbleFax pollers. Read-only SOP checks, zero LLM tokens, Slack alerts on failure.</div>
+        <div style="margin-top:6px"><span class="tag red">Proactive</span></div>
+      </div>
+      <div class="stack">
+        <div class="stack-icon">🔑</div>
+        <div class="stack-name">AWS Secrets Manager</div>
+        <div class="stack-role">Slack, Gemini, Anthropic, Voyage, ClickUp and connector credentials. Lazy-loaded, cached per Lambda instance.</div>
+        <div style="margin-top:6px"><span class="tag warn">AWS Secrets</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-hd">Retired in V2</div>
+    <table>
+      <thead><tr><th>Component</th><th>Replaced by</th></tr></thead>
+      <tbody>
+        <tr><td>Neo4j (clusters, edges)</td><td>Postgres tables + foreign keys</td></tr>
+        <tr><td>DynamoDB (entities, sessions, audit)</td><td>Postgres + nightly TTL-cleanup job</td></tr>
+        <tr><td>triage_handler.py + agentic_handler.py (Sonnet tool loops)</td><td>classify.py + router.py (deterministic)</td></tr>
+        <tr><td>intent_classifier.py + decompose keyword heuristics</td><td>One Gemini structured-classification call</td></tr>
+        <tr><td>Gemini → Haiku → Ollama fallback chain</td><td>Gemini → Claude, strict JSON validation</td></tr>
+        <tr><td>Hub's separate weak drafting path</td><td>Shared drafter.py — hub preview = what gets sent</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+</div><!-- /arch -->
+
+
+<!-- ══════════════════════════════════════════════
+     SECURITY
+══════════════════════════════════════════════ -->
+<div id="p-security" class="panel">
+  <div class="cols2">
+
+    <div>
+      <div class="sec-hd">🛡 Active Constraints</div>
+
+      <div class="sec">
+        <div class="sec-ico">🚦</div>
+        <div>
+          <strong>Test Mode — the single production gate</strong>
+          <p>Every Slack post (replies AND sentinel alerts) routes to the designated test user/channel until test mode is switched off in Channels settings. This is the only gate — there is no partial bypass.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🔗</div>
+        <div>
+          <strong>Source Link Required</strong>
+          <p>Every reply must carry a resource link (guide, Slack thread, or ClickUp task) injected by code from the retrieval result. If retrieval finds nothing verifiable, the reply escalates to a human instead of sending.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🚫</div>
+        <div>
+          <strong>ClickUp — Create Only</strong>
+          <p>The bot creates tasks (max one per cluster, enforced by a DB UNIQUE constraint) and reads status. It never modifies, comments on, or closes existing tasks.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🗑</div>
+        <div>
+          <strong>CRM Data Never Persisted</strong>
+          <p>Sentinel checks evaluate HubSpot / Aloware / DocuSign / HumbleFax conditions in place and store only pass/fail plus a minimal subject reference — never client records, never in logs.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🧾</div>
+        <div>
+          <strong>Strict JSON Validation</strong>
+          <p>Every LLM response is schema-validated. Invalid output triggers exactly one retry on Claude; both attempts are logged with model_used. No free-form LLM output enters the pipeline.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">📋</div>
+        <div>
+          <strong>Full Audit Trail</strong>
+          <p>The replies table logs every draft and send (text, source link, mode, model). audit_log covers all dashboard actions. Complete traceability of what the bot said and why.</p>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-hd">⚠️ Threat Model</div>
+
+      <div class="sec">
+        <div class="sec-ico">🎭</div>
+        <div>
+          <strong>Prompt Injection via Slack</strong>
+          <p class="medium">Risk: Low-Medium (reduced from V1). No tool loop exists to hijack — the LLM only classifies and drafts text. Router and all actions are deterministic code. Drafts still pass source-link enforcement before sending.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🗣</div>
+        <div>
+          <strong>Wrong Auto-Reply Sent</strong>
+          <p class="medium">Risk: Medium during hardening. <em>Mitigation:</em> test mode default; source-link requirement means unverifiable answers escalate; golden-set replay gate before production flip; full replies audit.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">💥</div>
+        <div>
+          <strong>ClickUp Task Flooding</strong>
+          <p class="medium">Risk: Low. One-task-per-cluster is a database constraint, and new clusters require a failed similarity match — repeated messages attach instead of creating.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">📉</div>
+        <div>
+          <strong>Migration Data Loss (Neo4j → Postgres)</strong>
+          <p class="medium">Risk: Medium, one-time. <em>Mitigation:</em> migration emits a verification report (row counts, orphan checks); Neo4j kept stopped-but-intact for 30 days.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🚨</div>
+        <div>
+          <strong>Sentinel False Positives</strong>
+          <p style="color:var(--muted)">Risk: Low. New rules run in observe mode (dashboard only) for one week per rule before Slack alerting is enabled.</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-ico">🌐</div>
+        <div>
+          <strong>Connector API Rate Limits</strong>
+          <p style="color:var(--muted)">Risk: Low. Poll windows sized per API budget; sentinel reads batched per rule group; HubSpot load shifted to webhooks.</p>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div><!-- /security -->
+
+
+<!-- ══════════════════════════════════════════════
+     ROADMAP — V2 build phases
+══════════════════════════════════════════════ -->
+<div id="p-roadmap" class="panel">
+
+  <div class="card gap" style="padding:14px 16px">
+    <div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:8px;text-transform:uppercase;letter-spacing:.04em">V2 Build Progress — all 5 phases built · 24/27 tasks done · 3 remaining wait on external keys/creds</div>
+    <div style="display:flex;gap:3px">
+      <div style="flex:1;height:8px;background:#dbeafe;border-radius:4px;overflow:hidden"><div style="height:100%;width:100%;background:#2563eb;border-radius:4px"></div></div>
+      <div style="flex:1;height:8px;background:#dcfce7;border-radius:4px;overflow:hidden"><div style="height:100%;width:86%;background:#16a34a;border-radius:4px"></div></div>
+      <div style="flex:1;height:8px;background:#f3e8ff;border-radius:4px;overflow:hidden"><div style="height:100%;width:75%;background:#7c3aed;border-radius:4px"></div></div>
+      <div style="flex:1;height:8px;background:#fef3c7;border-radius:4px;overflow:hidden"><div style="height:100%;width:100%;background:#d97706;border-radius:4px"></div></div>
+      <div style="flex:1;height:8px;background:#fee2e2;border-radius:4px;overflow:hidden"><div style="height:100%;width:83%;background:#dc2626;border-radius:4px"></div></div>
+    </div>
+    <div style="display:flex;gap:3px;margin-top:5px">
+      <div style="flex:1;font-size:10px;color:#2563eb;font-weight:700">P1 Jul 20</div>
+      <div style="flex:1;font-size:10px;color:#16a34a;font-weight:700">P2 Jul 27</div>
+      <div style="flex:1;font-size:10px;color:#7c3aed;font-weight:700">P3 Aug 3</div>
+      <div style="flex:1;font-size:10px;color:#d97706;font-weight:700">P4 Aug 10</div>
+      <div style="flex:1;font-size:10px;color:#dc2626;font-weight:700">P5 Aug 17</div>
+    </div>
+  </div>
+
+  <!-- P1 -->
+  <div class="sp-card">
+    <div class="sp-hd">
+      <div class="sp-left">
+        <div class="sp-badge" style="background:#2563eb">P1</div>
+        <div>
+          <div style="font-weight:700;font-size:13px">Single Store + Working Similarity</div>
+          <div class="sp-meta">Completed Jul 14, 2026 — ahead of schedule · 135 clusters, 798 messages, 26 tasks, 26 suggestions migrated + embedded</div>
+        </div>
+      </div>
+      <span class="tag ok">✓ Complete</span>
+    </div>
+    <div class="sp-body">
+      <div class="sp-goal">✅ Accepted Jul 14: similarity search returns ranked matches (4/4 test queries) · hub + triage read Postgres (HTTP 200) · Neo4j stopped. Note: voyage-2 was sunset by Voyage — all embeddings now voyage-3.5 (guides need re-embedding, folded into P3 guide sync).</div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Create Postgres V2 schema — messages, clusters (+embedding), replies, guide_chunks, guide_suggestions, clickup_tasks, entity_profiles, sentinel_rules/runs, users, audit_log</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Migration script Neo4j → Postgres with row-count + orphan verification report</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Backfill cluster embeddings — batch Voyage embed of title + summary for all migrated clusters</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Port entity profiles, users, audit log from DynamoDB + nightly TTL-cleanup job</span><span class="p1lb">P1</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Point dashboard API reads at Postgres</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Stop Neo4j container — keep intact 30 days, then remove from docker-compose</span><span class="p1lb">P1</span></div>
+    </div>
+  </div>
+
+  <!-- P2 -->
+  <div class="sp-card">
+    <div class="sp-hd">
+      <div class="sp-left">
+        <div class="sp-badge" style="background:#16a34a">P2</div>
+        <div>
+          <div style="font-weight:700;font-size:13px">Pipeline V2 in Test Mode</div>
+          <div class="sp-meta">Built Jul 14 — ahead of schedule · agent loops deleted · 27/27 unit tests green · replay needs a working LLM key</div>
+        </div>
+      </div>
+      <span class="tag warn">⟳ 6 of 7 done</span>
+    </div>
+    <div class="sp-body">
+      <div class="sp-goal">🎯 Accept when: golden-set replay of 50 messages routes every branch correctly · every reply has a source link · p95 &lt; 10 s. <strong>Status:</strong> replay ran 3× on real history (incl. live Gemini): 0 errors across all runs, true p95 2.4s, 100% source-link coverage, correct classification/drafting while quota lasted, graceful degradation when it ran out. Found+fixed: LLM output budget too small for gemini-2.5-flash thinking (now 4096). <strong>Production blocker: Gemini FREE tier (250 req/day) cannot sustain live traffic — upgrade to paid Gemini tier and/or set a real ANTHROPIC_API_KEY for the fallback.</strong></div>
+      <div class="sp-task"><div class="chk"></div><span>classify.py — Gemini Flash structured classification, strict JSON schema, Claude fallback</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk"></div><span>matcher.py — Voyage embed + pgvector cosine match, threshold 0.80, intent-scoped</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk"></div><span>router.py — full decision tree + unit tests covering every branch</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk"></div><span>retrieve.py + drafter.py — one drafting path (pipeline AND dashboard), source link injected by code</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk"></div><span>sender.py — test-mode-aware auto-send + replies table logging</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk"></div><span>Delete triage_handler, agentic_handler, tool_orchestrator, intent_classifier; slim call_llm to Gemini → Claude</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk"></div><span>Golden-set replay — 50 historical messages, branch accuracy report + latency check</span><span class="p0lb">P0</span></div>
+    </div>
+  </div>
+
+  <!-- P3 -->
+  <div class="sp-card">
+    <div class="sp-hd">
+      <div class="sp-left">
+        <div class="sp-badge" style="background:#7c3aed">P3</div>
+        <div>
+          <div style="font-weight:700;font-size:13px">Background Workers</div>
+          <div class="sp-meta">Built Jul 14 — ahead of schedule · sync verified against live ClickUp · resolution-event test PASS</div>
+        </div>
+      </div>
+      <span class="tag warn">⟳ 3 of 4 done</span>
+    </div>
+    <div class="sp-body">
+      <div class="sp-goal">🎯 Accept when: closing a ClickUp task marks its cluster resolved within 15 min and produces a suggestion draft if undocumented · accepting a suggestion marks the cluster documented. <strong>Status:</strong> sync + resolution event verified live (controlled test: PASS, real ClickUp data, resolution note captured); workers run on a 15-min in-app loop (WORKERS_ENABLED env). Suggestion drafting retries automatically once an LLM key works.</div>
+      <div class="sp-task"><div class="chk done">✓</div><span>clickup_sync.py — 15-min status sync, resolution events, resolution-note capture, weekly orphan reconciliation</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>guides_worker.py — post-resolution suggestion (full thread + guide content, Sonnet) + weekly gap scan (no LLM)</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Suggestion review flow in Guides tab — accept / dismiss, accept sets documented flag</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk"></div><span>End-to-end acceptance test on staging</span><span class="p1lb">P1</span></div>
+    </div>
+  </div>
+
+  <!-- P4 -->
+  <div class="sp-card">
+    <div class="sp-hd">
+      <div class="sp-left">
+        <div class="sp-badge" style="background:#d97706">P4</div>
+        <div>
+          <div style="font-weight:700;font-size:13px">Dashboard Rework</div>
+          <div class="sp-meta">Completed Jul 14 — ahead of schedule · vite build green · endpoint smoke PASS</div>
+        </div>
+      </div>
+      <span class="tag ok">✓ Complete</span>
+    </div>
+    <div class="sp-body">
+      <div class="sp-goal">✅ Accepted Jul 14: /api/slack/threads serves cluster → thread → message trees (60 clusters); new 🧵 Threads tab renders collapsible groups with documented/replied badges + task links; resolve now captures a resolution note (feeds RAG + guides worker); vite production build green. Note: migrated V1 messages lack thread_ts so they render as single-message threads — new pipeline messages thread natively.</div>
+      <div class="sp-task"><div class="chk"></div><span>Thread-aware Slack tab — messages grouped as collapsible threads</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk"></div><span>Cluster grouping — threads about the same issue nest under a collapsible cluster header (title, state, task link, reply status)</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk"></div><span>Unified draft preview in Operations Hub — same drafter.py output, source link shown</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk"></div><span>Resolution-note capture on manual resolve + documented badge</span><span class="p1lb">P1</span></div>
+    </div>
+  </div>
+
+  <!-- P5 -->
+  <div class="sp-card">
+    <div class="sp-hd">
+      <div class="sp-left">
+        <div class="sp-badge" style="background:#dc2626">P5</div>
+        <div>
+          <div style="font-weight:700;font-size:13px">Connector Sentinel — Proactive Support</div>
+          <div class="sp-meta">Built Jul 14 — 5 weeks ahead · acceptance test PASS · awaiting connector creds + sign-off</div>
+        </div>
+      </div>
+      <span class="tag warn">⟳ 5 of 6 done</span>
+    </div>
+    <div class="sp-body">
+      <div class="sp-goal">✅ Accepted Jul 14: staging rule (expect ‘never’ over 25 real records) → FAIL recorded with subject refs + alert path invoked · Sentinel tab live (rules, observe/alert + enable toggles, run history, stats, Run-now) · webhook accepting · checks run in the 15-min worker loop. Pending: fill connector creds in docker/.env, recreate platform-api container (stale env also blocks Slack alert delivery), enable the 3 seeded SOP rules after client sign-off.</div>
+      <div class="sp-task"><div class="chk done">✓</div><span>sentinel_rules schema + CRUD UI — trigger/expectation conditions, window, severity, owner</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>evaluator.py — pure-code condition evaluation → sentinel_runs (zero LLM tokens)</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>HubSpot webhook receiver — deal-stage / property change events</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>Aloware / DocuSign / HumbleFax pollers — 15–30 min read-only</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk done">✓</div><span>alerter.py — Slack alert to rule owner; observe-mode first week per rule; respects test mode</span><span class="p0lb">P0</span></div>
+      <div class="sp-task"><div class="chk"></div><span>Author first rule set from contract-workflow SOPs (CCNC, MSMP, PPIPA, SigMD, Target Health, General LEAD) + client sign-off</span><span class="p1lb">P1</span></div>
+    </div>
+  </div>
+
+</div><!-- /roadmap -->
+
+
+<!-- ══════════════════════════════════════════════
+     TASK TRACKER  ← source of truth, updated each session
+══════════════════════════════════════════════ -->
+<div id="p-tasks" class="panel">
+
+  <div class="cols4 gap">
+    <div class="metric">
+      <div class="metric-val" style="color:var(--ok)">52</div>
+      <div class="metric-lbl">Completed</div>
+      <div class="metric-sub">V1 (27) + V2 P1–P5 (24)</div>
+    </div>
+    <div class="metric">
+      <div class="metric-val" style="color:var(--pri)">27</div>
+      <div class="metric-lbl">V2 Rebuild Tasks</div>
+      <div class="metric-sub">Phases 1–5 · Jul 20 – Aug 24</div>
+    </div>
+    <div class="metric">
+      <div class="metric-val" style="color:var(--warn)">24 / 27</div>
+      <div class="metric-lbl">V2 Done</div>
+      <div class="metric-sub">3 left — all wait on keys/creds/sign-off</div>
+    </div>
+    <div class="metric">
+      <div class="metric-val" style="color:var(--text)">55</div>
+      <div class="metric-lbl">Total Tasks</div>
+      <div class="metric-sub">Updated Jul 14 2026 — P1–P3 built · replay + suggestion QA await LLM key</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:14px;padding:10px 14px;background:var(--warn-bg);border-color:#fcd34d">
+    <p style="font-size:11px;color:#92400e">⚠️ The V1 Brain-Rebuild sprint tasks (S1–S5) and Phase 4/5 backlogs are <strong>superseded by the V2 plan</strong> (Asaar_V2_Spec.docx, Jul 14 2026). Completed V1 work is kept below for history; pending V1 items were replaced by the V2 phase tasks.</p>
+  </div>
+
+  <div class="card">
+    <div class="tk-fbar">
+      <button class="tk-f on" onclick="tkFilter('all',this)">All (55)</button>
+      <button class="tk-f" onclick="tkFilter('done',this)">✓ Done (52)</button>
+      <button class="tk-f" onclick="tkFilter('p1',this)">🗄 P1 Store (6)</button>
+      <button class="tk-f" onclick="tkFilter('p2',this)">⚙️ P2 Pipeline (7)</button>
+      <button class="tk-f" onclick="tkFilter('p3',this)">🔄 P3 Workers (4)</button>
+      <button class="tk-f" onclick="tkFilter('p4',this)">🖥 P4 Dashboard (4)</button>
+      <button class="tk-f" onclick="tkFilter('p5',this)">🛰 P5 Sentinel (6)</button>
+    </div>
+    <div id="tk-list"></div>
+  </div>
+
+</div><!-- /tasks -->
+
+</div><!-- /page -->
+
+<script>
+// ── Tab switching ──
+function tab(name, el) {
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('on'));
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('on'));
+  document.getElementById('p-' + name).classList.add('on');
+  el.classList.add('on');
+  if (name === 'arch') initMermaid();
+}
+
+// ── Mermaid ──
+// Diagrams use class "mmd" (not "mermaid") so mermaid auto-start never touches
+// them while hidden. We render explicitly when the Architecture tab opens.
+mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'strict', flowchart: { curve: 'basis', padding: 20 } });
+let mmdDone = false;
+async function initMermaid() {
+  if (mmdDone) return;
+  mmdDone = true;
+  const nodes = document.querySelectorAll('.mmd');
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i];
+    const src = el.textContent;
+    try {
+      const { svg } = await mermaid.render('mmdsvg' + i, src);
+      el.innerHTML = svg;
+    } catch (e) { console.error('mermaid render failed:', e); }
+  }
+}
+
+// ── Timestamp ──
+function stamp() {
+  document.getElementById('ts').textContent = 'Updated ' + new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+}
+stamp();
+
+// ── Live ClickUp ──
+async function loadCU() {
+  const el = document.getElementById('cu-wrap');
+  el.innerHTML = '<div class="loading">Fetching from ClickUp…</div>';
+  try {
+    const r = await window.cowork.callMcpTool(
+      'mcp__79643a42-71c9-4a41-8ee0-aa9202d9ae61__clickup_search',
+      { query: 'asaar', workspace_id: '4636300' }
+    );
+    const raw = r.structuredContent ?? (r.content?.[0]?.text ? JSON.parse(r.content[0].text) : null);
+    if (!raw || r.isError) throw new Error(r.content?.[0]?.text || 'No data');
+    const tasks = Array.isArray(raw) ? raw : (raw.tasks || []);
+    if (!tasks.length) { el.innerHTML = '<div class="loading">No tasks found.</div>'; return; }
+    const rows = tasks.slice(0, 12).map(t => {
+      const st = (t.status?.status || t.status || '').toLowerCase();
+      const color = st.includes('complet') ? 'var(--ok)' : st.includes('progress') ? 'var(--pri)' : st.includes('open') ? 'var(--warn)' : 'var(--muted)';
+      const assignees = (t.assignees||[]).map(a => a.username || a.email || '').filter(Boolean).join(', ') || '—';
+      const upd = t.date_updated ? new Date(+t.date_updated).toLocaleDateString() : '—';
+      const url = t.url || '#';
+      return `<tr><td><a href="${url}" target="_blank">${t.name||'—'}</a></td><td><span style="color:${color};font-weight:600">${t.status?.status||t.status||'—'}</span></td><td>${assignees}</td><td>${upd}</td></tr>`;
+    }).join('');
+    el.innerHTML = `<table><thead><tr><th>Task</th><th>Status</th><th>Assignee</th><th>Updated</th></tr></thead><tbody>${rows}</tbody></table>`;
+    stamp();
+  } catch(e) {
+    el.innerHTML = '<div class="loading">Live ClickUp fetch unavailable right now — hit Refresh to retry.</div>';
+  }
+}
+
+// ── Task Tracker data ──
+// [status, category, phaseLabel, title]
+const TKDATA = [
+  // ── COMPLETED V1 HISTORY ──
+  ['done','hist','Phase 1–2','AWS Lambda dispatcher + SQS decoupler — fast Slack ACK pipeline'],
+  ['done','hist','Phase 1–2','ClickUp env vars fix (list IDs + workspace ID configured)'],
+  ['done','hist','Phase 1–2','Dispatcher Lambda deploy — deploy.yml GitHub Actions wired'],
+  ['done','hist','Phase 1–2','AWS infrastructure setup script (VPC, SQS, Lambda IAM)'],
+  ['done','hist','Phase 1–2','/clickup/lists and /clickup/members API endpoints'],
+  ['done','hist','Phase 1–2','DEFAULT_TOOLS ClickUp list routing config'],
+  ['done','hist','Phase 1–2','ClickUp tool card in Tools.jsx — live dropdowns'],
+  ['done','hist','Phase 1–2','tool_orchestrator.py — routing reads from DynamoDB'],
+  ['done','hist','Phase 1–2','pgvector archived cluster summaries embedded'],
+  ['done','hist','Phase 1–2','Neo4j performance indexes added'],
+  ['done','hist','Phase 1–2','Integration smoke test — end-to-end Slack → Lambda → ClickUp'],
+  ['done','hist','Phase 1–2','Audit log — Slack send + guide save actions'],
+  ['done','hist','Phase 3','Tool schemas (schemas.py) — 6 Claude tool definitions'],
+  ['done','hist','Phase 3','Tool executor (executor.py) — dispatch table, never raises'],
+  ['done','hist','Phase 3','Agentic loop (agentic_handler.py) — noise gate, loop cap'],
+  ['done','hist','Phase 3','Handler wiring (handler.py) — AGENTIC_MODE kill switch'],
+  ['done','hist','Phase 3','23 unit tests — all passing'],
+  ['done','hist','Planning','Asaar roadmap Word document (Asaar_Roadmap.docx)'],
+  ['done','hist','Planning','Interactive roadmap artifact (dashboard Roadmap tab)'],
+  ['done','hist','Planning','Control center artifact — original 5 tabs'],
+  ['done','hist','Planning','Brain Rebuild spec (Asaar_Brain_Rebuild_Spec.docx) — 27 pages'],
+  ['done','hist','Planning','5-sprint plan document (Asaar_Sprint_Plan.docx)'],
+  ['done','hist','Planning','Control center Sprint Plan + Task Tracker tabs — Jul 1 2026'],
+  ['done','hist','V1 S1','fix_cluster_tasks.py migration script + 11 unit tests'],
+  ['done','hist','V1 S1','entity_memory.py + entity# DynamoDB key prefixes'],
+  ['done','hist','V1 S2','TriageAgent built (triage_handler.py, triage_executor.py, TRIAGE_TOOLS) — superseded by V2 pipeline'],
+  ['done','hist','Planning','V2 spec (Asaar_V2_Spec.docx) + decisions locked — Jul 14 2026'],
+  // ── V2 PHASE 1 — Single store + similarity ──
+  ['done','p1','P1 Jul 20','Postgres V2 schema — all tables incl. clusters.embedding vector(1024)'],
+  ['done','p1','P1 Jul 20','Neo4j → Postgres migration script + verification report'],
+  ['done','p1','P1 Jul 20','Backfill cluster embeddings (batch Voyage embed)'],
+  ['done','p1','P1 Jul 20','Port entity profiles / users / audit from DynamoDB + nightly TTL job'],
+  ['done','p1','P1 Jul 20','Point dashboard API reads at Postgres'],
+  ['done','p1','P1 Jul 20','Stop Neo4j container (keep 30 days)'],
+  // ── V2 PHASE 2 — Pipeline in test mode ──
+  ['done','p2','P2 Jul 27','classify.py — Gemini structured classification + Claude fallback'],
+  ['done','p2','P2 Jul 27','matcher.py — embed + pgvector cosine match, threshold 0.80'],
+  ['done','p2','P2 Jul 27','router.py — decision tree + unit tests for every branch'],
+  ['done','p2','P2 Jul 27','retrieve.py + drafter.py — one drafting path, source links injected by code'],
+  ['done','p2','P2 Jul 27','sender.py — test-mode auto-send + replies table'],
+  ['done','p2','P2 Jul 27','Delete agent loops (triage/agentic/orchestrator/intent_classifier); slim call_llm'],
+  ['pend','p2','P2 Jul 27','Golden-set replay: 3 live runs done — 0 errors, p95 2.4s (true), 100% source-link coverage, live-LLM portion classified & drafted correctly. Final CLEAN 50-run blocked: Gemini FREE tier = 250 req/day (one replay ≈ a full day). Needs paid Gemini tier or real ANTHROPIC_API_KEY.'],
+  // ── V2 PHASE 3 — Workers ──
+  ['done','p3','P3 Aug 3','clickup_sync.py — 15-min sync + resolution events + orphan reconciliation'],
+  ['done','p3','P3 Aug 3','guides_worker.py — post-resolution suggestions + weekly gap scan'],
+  ['done','p3','P3 Aug 3','Suggestion review flow in Guides tab (accept → documented)'],
+  ['pend','p3','P3 Aug 3','E2E acceptance — resolution-event path PASSED live (real ClickUp); suggestion-drafting quality check pending LLM key (same blocker as P2 replay)'],
+  // ── V2 PHASE 4 — Dashboard ──
+  ['done','p4','P4 Aug 10','Thread-aware Slack tab — collapsible threads'],
+  ['done','p4','P4 Aug 10','Cluster grouping — threads nest under collapsible cluster headers'],
+  ['done','p4','P4 Aug 10','Unified draft preview in Operations Hub'],
+  ['done','p4','P4 Aug 10','Resolution-note capture + documented badge'],
+  ['done','p4','Jul 15','EXTRA: Slack history window setting (Channels tab) + backfill endpoint — pulls last N days of channel + thread history into Postgres (read-only, no LLM); slow-paced under Slack rate limits'],
+  // ── V2 PHASE 5 — Sentinel ──
+  ['done','p5','P5 Aug 17','sentinel_rules schema + CRUD UI'],
+  ['done','p5','P5 Aug 17','evaluator.py — pure-code rule evaluation → sentinel_runs'],
+  ['done','p5','P5 Aug 17','HubSpot webhook receiver'],
+  ['done','p5','P5 Aug 17','Aloware / DocuSign / HumbleFax pollers'],
+  ['done','p5','P5 Aug 17','alerter.py — Slack alerts, observe-mode first week, test-mode aware'],
+  ['pend','p5','P5 Aug 17','SOP rule set: 3 rules seeded (observe, disabled) — needs connector API creds in docker/.env + client sign-off to enable'],
+];
+
+const CAT_COLOR = {
+  hist:'var(--ok)',
+  p1:'#2563eb', p2:'#16a34a', p3:'#7c3aed', p4:'#d97706', p5:'#dc2626',
+};
+
+function tkFilter(f, el) {
+  document.querySelectorAll('.tk-f').forEach(b => b.classList.remove('on'));
+  el.classList.add('on');
+  document.querySelectorAll('#tk-list .tk-row').forEach(row => {
+    const cat = row.dataset.cat, st = row.dataset.st;
+    let show = true;
+    if (f === 'done') show = st === 'done';
+    if (['p1','p2','p3','p4','p5'].includes(f)) show = cat === f;
+    row.classList.toggle('hidden', !show);
+  });
+}
+
+function renderTasks() {
+  const el = document.getElementById('tk-list');
+  if (!el) return;
+  el.innerHTML = TKDATA.map(([st, cat, ph, title]) => {
+    const cc = CAT_COLOR[cat] || 'var(--muted)';
+    const statusHtml = st === 'done'
+      ? '<span class="tag ok" style="font-size:10px;padding:2px 7px">✓ Done</span>'
+      : '<span class="tag gray" style="font-size:10px;padding:2px 7px">Pending</span>';
+    const ts = st === 'done' ? 'text-decoration:line-through;color:var(--muted)' : '';
+    return `<div class="tk-row" data-cat="${cat}" data-st="${st}">
+      <div class="tk-s">${statusHtml}</div>
+      <div class="tk-t" style="${ts}">${title}</div>
+      <div class="tk-p" style="color:${cc}">${ph}</div>
+    </div>`;
+  }).join('');
+}
+renderTasks();
+
+// Auto-load on open
+if (window.cowork) loadCU()

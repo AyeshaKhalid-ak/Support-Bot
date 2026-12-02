@@ -1,0 +1,1301 @@
+import asyncio
+import hashlib
+import time
+import os
+import uuid
+import requests as http
+import json
+from datetime import datetime, timezone
+from graph import graph_db
+from db import get_tenant, get_secret, get_table
+
+# ── Per-channel last-synced timestamp (in-process memory) ─────────────────────
+# Resets to "0" on container restart → fetches full history on first cycle,
+# then only new messages on subsequent cycles.
+_channel_last_ts: dict[str, str] = {}
+
+
+def _get_monitored_channels(tenant_id: str, tenant: dict) -> list:
+    """Return the monitored channels list for a tenant.
+
+    Checks the channels#config DynamoDB item first (written by the Channels page),
+    then falls back to the top-level tenant record (legacy location).
+    """
+    try:
+        item = get_table().get_item(
+            Key={"pk": f"plat#tenant#{tenant_id}", "sk": "channels#config"}
+        ).get("Item", {})
+        channels = item.get("slack_input", {}).get("monitored_channels", [])
+        if channels:
+            return channels
+    except Exception as e:
+        print(f"Warning: could not read channels#config for {tenant_id}: {e}")
+    # Fallback to top-level tenant record
+    return tenant.get("monitored_channels", [])
+
+
+def _classify_intent(text: str) -> str:
+    """
+    Rule-based intent classifier — used when LLM is unavailable.
+    Returns one of: issue | update_request | process_blocker | question | noise
+    """
+    t = text.lower().strip()
+    if not t or len(t.split()) < 3:
+        return 'noise'
+
+    # Questions (check first — many issues are phrased as questions)
+    question_starters = ('what ', 'how ', 'when ', 'where ', 'who ', 'why ', 'is there',
+                         'does ', 'do you', 'can you tell', 'could you tell', 'is it')
+    if t.endswith('?') or any(t.startswith(w) for w in question_starters):
+        return 'question'
+
+    # Process blockers
+    blocker_phrases = ['blocking', 'blocked', 'stuck', 'cannot proceed', "can't proceed",
+                       'waiting on', 'holding up', 'need this to continue', 'urgent blocker']
+    if any(ph in t for ph in blocker_phrases):
+        return 'process_blocker'
+
+    # Issues — errors, bugs, broken things
+    issue_phrases = ['error', 'bug', 'broken', 'not working', "doesn't work", 'doesnt work',
+                     'failed', 'failing', 'crash', 'issue with', 'problem with', 'issues',
+                     'cannot connect', 'not loading', 'not showing', 'not appearing',
+                     'disappeared', 'wrong', 'incorrect', 'missing field', 'missing data',
+                     'not adding', 'not saving', 'not updating', 'not syncing']
+    if any(ph in t for ph in issue_phrases):
+        return 'issue'
+
+    # Update / change requests
+    update_phrases = ['please update', 'please change', 'please modify', 'please add',
+                      'requesting', 'request to', 'could you update', 'could you change',
+                      'needs to be updated', 'should be changed', 'update request',
+                      'need to change', 'need to update', 'can you add', 'can you remove',
+                      'want to change', 'would like to change']
+    if any(ph in t for ph in update_phrases):
+        return 'update_request'
+
+    # Why-questions without '?' (often complaints/issues phrased as questions)
+    if t.startswith('why ') or 'why is' in t or 'why are' in t:
+        return 'question'
+
+    # Off-topic / low-signal (very short, acknowledgements)
+    ack_phrases = ['ok ', 'okay', 'got it', 'thanks', 'thank you', 'noted', 'sure', 'will do',
+                   'sounds good', 'makes sense', 'understood', 'acknowledged']
+    if any(t.startswith(ph) or t == ph for ph in ack_phrases):
+        return 'noise'
+
+    # Default — treat uncategorized work messages as issue (safest for support tool)
+    return 'issue'
+
+
+def _stable_cluster_id(source_id: str, prefix: str = "MSG") -> str:
+    """Generate a deterministic cluster_id from a source identifier.
+    Using a stable ID means repeated sync cycles MERGE onto the same node
+    rather than creating duplicates."""
+    digest = hashlib.sha1(source_id.encode()).hexdigest()[:10]
+    return f"CLUSTER-{prefix}-{digest}"
+
+
+def _fetch_user_map(token: str) -> dict:
+    """Returns {user_id: display_name} for all workspace users."""
+    try:
+        resp = http.get(
+            "https://slack.com/api/users.list",
+            headers={"Authorization": f"Bearer {token}"},
+            params={"limit": 500},
+            timeout=15
+        )
+        data = resp.json()
+        if not data.get("ok"):
+            return {}
+        members = data.get("members", [])
+        return {
+            m["id"]: (m.get("profile", {}).get("display_name") or m.get("real_name") or m["id"])
+            for m in members
+            if not m.get("deleted") and not m.get("is_bot")
+        }
+    except Exception as e:
+        print(f"Failed to fetch user map: {e}")
+        return {}
+
+
+def _create_fallback_clusters(messages: list, tasks: list) -> list:
+    """When LLM is unavailable, create one cluster per message (max 20)."""
+    clusters = []
+    for i, msg in enumerate(messages[:20]):
+        # Use stable ID so repeated syncs MERGE onto the same node
+        source_id = msg.get("id") or msg.get("ts", "") or f"msg-{i}"
+        cluster_id = _stable_cluster_id(source_id, "MSG")
+        text = msg.get("text", "")[:200]
+        clusters.append({
+            "cluster_id": cluster_id,
+            "title": text[:80] if len(text) > 10 else f"Message in #{msg.get('channel_id', 'unknown')}",
+            "summary": text,
+            "priority": "P1",
+            "gap_severity": 0.5,
+            "frequency_score": 1,
+            "slack_message_ids": [source_id],
+            "clickup_task_ids": []
+        })
+    # Also include unlinked tasks as clusters
+    linked_task_ids = {t for c in clusters for t in c.get("clickup_task_ids", [])}
+    for task in tasks[:10]:
+        if task.get("id") not in linked_task_ids:
+            task_id = task.get("id", f"task-{len(clusters)}")
+            cluster_id = _stable_cluster_id(task_id, "TASK")
+            clusters.append({
+                "cluster_id": cluster_id,
+                "title": task.get("name", "ClickUp Task")[:80],
+                "summary": task.get("description", task.get("name", ""))[:200],
+                "priority": "P1",
+                "gap_severity": 0.3,
+                "frequency_score": 1,
+                "slack_message_ids": [],
+                "clickup_task_ids": [task_id]
+            })
+    return clusters
+
+
+def _get_slack_token(tenant: dict) -> str:
+    secret = get_secret(tenant["slack_secret_name"])
+    return secret.get("bot_token", "")
+
+
+def _get_clickup_token(tenant: dict) -> str:
+    secret = get_secret(tenant["clickup_secret_name"])
+    return secret.get("api_key", "")
+
+
+def _fetch_slack_messages(token: str, channel_id: str, channel_name: str = "") -> list:
+    """
+    Cursor-paginated Slack channel history fetch.
+    - Uses oldest= to only pull messages newer than the last sync.
+    - Pages through all results (up to MAX_MESSAGES_PER_CHANNEL per cycle).
+    - Updates _channel_last_ts[channel_id] after a successful fetch.
+    """
+    MAX_MESSAGES_PER_CHANNEL = 200
+    oldest = _channel_last_ts.get(channel_id, "0")
+    messages: list[dict] = []
+    cursor: str | None = None
+    newest_ts: str = oldest
+
+    while len(messages) < MAX_MESSAGES_PER_CHANNEL:
+        params: dict = {"channel": channel_id, "limit": 100, "oldest": oldest}
+        if cursor:
+            params["cursor"] = cursor
+        try:
+            resp = http.get(
+                "https://slack.com/api/conversations.history",
+                headers={"Authorization": f"Bearer {token}"},
+                params=params,
+                timeout=15,
+            )
+            data = resp.json()
+        except Exception as e:
+            print(f"[Slack] fetch error for {channel_id}: {e}")
+            break
+
+        if not resp.ok or not data.get("ok"):
+            print(f"[Slack] API error for {channel_id}: {data.get('error', 'unknown')}")
+            break
+
+        for msg in data.get("messages", []):
+            if msg.get("subtype"):
+                continue  # skip join/leave/bot events
+            ts = msg.get("ts", "0")
+            if ts > newest_ts:
+                newest_ts = ts
+            messages.append({
+                "id": ts,
+                "text": msg.get("text", ""),
+                "user": msg.get("user", ""),
+                "channel_id": channel_id,
+                "channel_name": channel_name or channel_id,
+            })
+
+        meta = data.get("response_metadata", {})
+        next_cursor = meta.get("next_cursor", "")
+        if not next_cursor or not data.get("has_more"):
+            break
+        cursor = next_cursor
+
+    # Persist the newest ts so next cycle only fetches newer messages
+    if newest_ts != oldest and newest_ts != "0":
+        _channel_last_ts[channel_id] = newest_ts
+        print(f"[Slack] Fetched {len(messages)} new messages from #{channel_name or channel_id} (since {oldest})")
+
+    return messages
+
+
+def _fetch_clickup_tasks(token: str, space_id: str) -> list:
+    """Fetch up to 60 tasks (3 lists × 20) from a ClickUp space."""
+    tasks = []
+    try:
+        resp = http.get(
+            f"https://api.clickup.com/api/v2/space/{space_id}/list",
+            headers={"Authorization": token},
+            timeout=10,
+        )
+        if resp.ok:
+            for lst in resp.json().get("lists", [])[:3]:
+                t_resp = http.get(
+                    f"https://api.clickup.com/api/v2/list/{lst['id']}/task",
+                    headers={"Authorization": token},
+                    params={"subtasks": "true", "limit": 20},
+                    timeout=10,
+                )
+                if t_resp.ok:
+                    for task in t_resp.json().get("tasks", []):
+                        tasks.append({
+                            "id": task.get("id"),
+                            "name": task.get("name"),
+                            "status": task.get("status", {}).get("status", ""),
+                            "url": task.get("url", ""),
+                        })
+    except Exception as e:
+        print(f"Error fetching ClickUp tasks: {e}")
+    return tasks
+
+
+# ── ASAAR ClickUp list IDs (all are inside folders — not returned by /space/{id}/list) ──
+_ASAAR_LIST_IDS = [
+    "901804671074",  # HubSpot Support ASAAR
+    "901809839737",  # Data Support ASAAR
+    "901805535471",  # Provider Relations
+    "901816109511",  # Data Hub
+    "901816793900",  # Designing and Editing
+]
+
+_OPEN_STATUSES_EXCLUDE = frozenset({
+    "closed", "done", "complete", "cancelled", "canceled", "rejected"
+})
+
+
+def _fetch_asaar_open_tasks(token: str) -> list:
+    """
+    Fetch open tasks from all ASAAR ClickUp lists.
+    Uses hardcoded list IDs (ASAAR lists live in folders, not discoverable via
+    GET /space/{id}/list which only returns folderless lists).
+    Also attempts folder-based discovery to catch any new lists.
+    Returns normalized task dicts ready for Neo4j MERGE.
+    """
+    import time
+    stale_threshold = int(time.time() * 1000) - (5 * 24 * 60 * 60 * 1000)  # 5 days
+
+    # Start with known list IDs, then extend via folder discovery
+    list_ids = list(_ASAAR_LIST_IDS)
+    space_id = os.environ.get("CLICKUP_ASAAR_SPACE_ID", "")
+    if space_id:
+        try:
+            folders_resp = http.get(
+                f"https://api.clickup.com/api/v2/space/{space_id}/folder",
+                headers={"Authorization": token},
+                timeout=10,
+            )
+            if folders_resp.ok:
+                for folder in folders_resp.json().get("folders", []):
+                    for lst in folder.get("lists", []):
+                        lid = lst.get("id", "")
+                        if lid and lid not in list_ids:
+                            list_ids.append(lid)
+        except Exception as e:
+            print(f"[ClickUp] Folder discovery failed: {e}")
+
+    all_tasks = []
+    for list_id in list_ids:
+        try:
+            resp = http.get(
+                f"https://api.clickup.com/api/v2/list/{list_id}/task",
+                headers={"Authorization": token},
+                params={"include_closed": "false", "limit": 100},
+                timeout=10,
+            )
+            if resp.ok:
+                list_name = ""
+                for t in resp.json().get("tasks", []):
+                    status = (t.get("status") or {}).get("status", "").lower()
+                    if status in _OPEN_STATUSES_EXCLUDE:
+                        continue
+                    if not list_name:
+                        list_name = (t.get("list") or {}).get("name", "")
+                    date_updated = int(t.get("date_updated", 0) or 0)
+                    is_stale = date_updated < stale_threshold and date_updated > 0
+                    priority_raw = (t.get("priority") or {}).get("priority")
+                    all_tasks.append({
+                        "task_id": t.get("id"),
+                        "name": t.get("name", ""),
+                        "status": status,
+                        "priority": priority_raw,
+                        "url": t.get("url", ""),
+                        "date_updated": date_updated,
+                        "is_stale": is_stale,
+                        "list_name": list_name,
+                    })
+            elif resp.status_code == 401:
+                print(f"[ClickUp] Auth failed for list {list_id}")
+                break  # Token invalid — no point trying more lists
+        except Exception as e:
+            print(f"[ClickUp] Error fetching list {list_id}: {e}")
+
+    print(f"[ClickUp] Fetched {len(all_tasks)} open tasks from {len(list_ids)} lists")
+    return all_tasks
+
+
+def sync_clickup_standalone() -> None:
+    """
+    Standalone ClickUp sync: fetch open tasks from all ASAAR lists and MERGE
+    them as ClickUpTask nodes in Neo4j. Runs independently from LLM clustering.
+    Called from the background daemon every 5 minutes.
+    """
+    try:
+        tenant = get_tenant("asaar-medical")
+        if not tenant:
+            print("[ClickUp Sync] No tenant found — skipping")
+            return
+
+        try:
+            token = _get_clickup_token(tenant)
+        except Exception as e:
+            print(f"[ClickUp Sync] Token fetch failed: {e}")
+            return
+
+        if not token:
+            print("[ClickUp Sync] Empty token — skipping")
+            return
+
+        tasks = _fetch_asaar_open_tasks(token)
+
+        now = datetime.now(timezone.utc).isoformat()
+        merged = 0
+        live_ids = []
+
+        for task in tasks:
+            task_id = task.get("task_id")
+            if not task_id:
+                continue
+            live_ids.append(task_id)
+            try:
+                graph_db.query(
+                    """
+                    MERGE (t:ClickUpTask {task_id: $task_id})
+                    SET t.title      = $name,
+                        t.status     = $status,
+                        t.priority   = $priority,
+                        t.clickup_url = $url,
+                        t.date_updated = $date_updated,
+                        t.is_stale   = $is_stale,
+                        t.list_name  = $list_name,
+                        t.resolved   = false,
+                        t.synced_at  = $now
+                    """,
+                    {
+                        "task_id":      task_id,
+                        "name":         task["name"],
+                        "status":       task["status"],
+                        "priority":     task.get("priority") or "",
+                        "url":          task["url"],
+                        "date_updated": str(task["date_updated"]),
+                        "is_stale":     task["is_stale"],
+                        "list_name":    task["list_name"],
+                        "now":          now,
+                    }
+                )
+                merged += 1
+            except Exception as e:
+                print(f"[ClickUp Sync] MERGE error for {task_id}: {e}")
+
+        # Mark tasks no longer open as resolved in Neo4j
+        if live_ids:
+            try:
+                graph_db.query(
+                    """
+                    MATCH (t:ClickUpTask)
+                    WHERE t.synced_at IS NOT NULL
+                      AND NOT t.task_id IN $live_ids
+                      AND (t.resolved IS NULL OR t.resolved = false)
+                    SET t.resolved = true, t.resolved_at = $now
+                    """,
+                    {"live_ids": live_ids, "now": now}
+                )
+            except Exception as e:
+                print(f"[ClickUp Sync] Stale-mark error: {e}")
+
+        print(f"[ClickUp Sync] Done — merged {merged} open tasks")
+
+    except Exception as e:
+        print(f"[ClickUp Sync] Unhandled error: {e}")
+
+
+def _auto_link_clickup_to_clusters() -> None:
+    """
+    Keyword-based cross-linking: for each unresolved ClickUpTask, find Cluster nodes
+    whose title or summary share ≥2 meaningful words (>3 chars) with the task name.
+    Creates (ClickUpTask)-[:BELONGS_TO]->(Cluster) edges.
+    Runs after sync_clickup_standalone() in the background daemon.
+    """
+    try:
+        tasks = graph_db.query(
+            """
+            MATCH (t:ClickUpTask)
+            WHERE t.resolved IS NULL OR t.resolved = false
+            RETURN t.task_id AS task_id, t.title AS title
+            """
+        ) or []
+
+        clusters = graph_db.query(
+            """
+            MATCH (c:Cluster)
+            WHERE c.state = 'active'
+            RETURN c.cluster_id AS cluster_id, c.title AS title, c.summary AS summary
+            """
+        ) or []
+
+        if not tasks or not clusters:
+            return
+
+        def keywords(text: str) -> set:
+            if not text:
+                return set()
+            return {w.lower() for w in text.split() if len(w) > 3 and w.isalpha()}
+
+        linked = 0
+        for task in tasks:
+            task_kws = keywords(task.get("title") or "")
+            if not task_kws:
+                continue
+            for cluster in clusters:
+                cluster_kws = keywords((cluster.get("title") or "") + " " + (cluster.get("summary") or ""))
+                if len(task_kws & cluster_kws) >= 2:
+                    try:
+                        graph_db.query(
+                            """
+                            MATCH (t:ClickUpTask {task_id: $task_id})
+                            MATCH (c:Cluster {cluster_id: $cluster_id})
+                            MERGE (t)-[:BELONGS_TO]->(c)
+                            """,
+                            {"task_id": task["task_id"], "cluster_id": cluster["cluster_id"]}
+                        )
+                        linked += 1
+                    except Exception as e:
+                        print(f"[AutoLink] Edge error {task['task_id']} → {cluster['cluster_id']}: {e}")
+
+        if linked:
+            print(f"[AutoLink] Created/verified {linked} ClickUpTask→Cluster edges")
+
+    except Exception as e:
+        print(f"[AutoLink] Error: {e}")
+
+
+def _build_cluster_prompt(slack_messages: list, clickup_tasks: list, guide_gap_hints: list) -> str:
+    messages_text = "\n".join(
+        f"- ID: {sm['id']} | User: {sm['user']} | Channel: {sm.get('channel_id','')} | Text: {sm['text']}"
+        for sm in slack_messages
+    )
+    tasks_text = "\n".join(
+        f"- ID: {ct['id']} | Name: {ct['name']} | Status: {ct['status']}"
+        for ct in clickup_tasks
+    )
+    hints_text = "\n".join(
+        f"- Message {h['id']}: covered={h['covered']}"
+        for h in guide_gap_hints
+    )
+    return f"""You are analyzing support messages from a medical practice management software team.
+
+Group the following Slack messages and ClickUp tasks into SEPARATE clusters.
+Each cluster = ONE distinct issue, question, update request, or blocker.
+Do NOT group unrelated issues together just because they're from the same channel.
+
+Messages:
+{messages_text}
+
+Tasks:
+{tasks_text}
+
+Guide coverage hints (True = guide exists, False = gap):
+{hints_text}
+
+Respond ONLY with valid JSON:
+{{
+  "clusters": [
+    {{
+      "cluster_id": "CLUSTER-1",
+      "title": "Short title for this specific issue",
+      "summary": "1-2 sentence summary of exactly what this issue is about",
+      "priority": "P0|P1|P2",
+      "gap_severity": 0.0,
+      "frequency_score": 1,
+      "slack_message_ids": ["msg_id1"],
+      "clickup_task_ids": ["task_id1"],
+      "intent_tags": {{"msg_id1": "issue", "msg_id2": "question"}}
+    }}
+  ]
+}}
+
+Rules:
+- P0 = system down, urgent blocker | P1 = significant issue | P2 = question or minor issue
+- gap_severity = 1.0 if no guide documentation exists for this topic, 0.0 if well-documented
+- Create one cluster per distinct issue — if 10 messages are about 5 different issues, create 5 clusters
+- Maximum 20 clusters per sync cycle
+- intent_tags: classify each message_id as one of: issue | update_request | process_blocker | question | noise"""
+
+
+def _check_guide_coverage(topic: str) -> bool:
+    """
+    Returns True if pgvector document_chunks has content matching the topic.
+    Uses cosine similarity when VOYAGE_API_KEY is set, else ILIKE keyword match.
+    """
+    db_url = os.getenv("DATABASE_URL")
+    if not db_url:
+        return False
+    try:
+        import psycopg2
+        conn = psycopg2.connect(db_url)
+        cur = conn.cursor()
+        try:
+            voyage_key = os.getenv("VOYAGE_API_KEY", "")
+            if voyage_key:
+                from rag import get_embeddings
+                embeddings = get_embeddings([topic])
+                if embeddings:
+                    cur.execute(
+                        """
+                        SELECT COUNT(*) FROM document_chunks
+                        WHERE 1 - (embedding <=> %s::vector) > 0.7
+                        """,
+                        (embeddings[0],)
+                    )
+                    count = cur.fetchone()[0]
+                    return count > 0
+            # Fallback: keyword ILIKE match
+            keyword = topic[:80]
+            cur.execute(
+                "SELECT COUNT(*) FROM document_chunks WHERE chunk_text ILIKE %s",
+                (f"%{keyword}%",)
+            )
+            count = cur.fetchone()[0]
+            return count > 0
+        finally:
+            cur.close()
+            conn.close()
+    except Exception as e:
+        print(f"Guide coverage check failed: {e}")
+        return False
+
+
+def _call_llm(prompt: str) -> str | None:
+    """
+    LLM call chain: Gemini 1.5 Flash → Anthropic → Ollama.
+    Returns raw text response or None if all providers fail.
+    """
+    # ── 1. Gemini 1.5 Flash (free tier: 15 RPM, 1M tokens/day) ──────────────
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if gemini_key:
+        for gemini_model in ("gemini-2.5-flash", "gemini-2.0-flash-001", "gemini-2.0-flash-lite"):
+            try:
+                import google.generativeai as genai
+                genai.configure(api_key=gemini_key)
+                model = genai.GenerativeModel(gemini_model)
+                response = model.generate_content(prompt)
+                result = response.text.strip() if response.text else None
+                if result:
+                    print(f"[LLM] Gemini ({gemini_model}) responded successfully.")
+                    return result
+            except Exception as e:
+                print(f"[LLM] Gemini ({gemini_model}) failed: {e}")
+                continue
+
+    # ── 2. Anthropic Claude Haiku (skip dev placeholders) ────────────────────
+    anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "")
+    if (anthropic_key
+            and "placeholder" not in anthropic_key.lower()
+            and "REPLACE" not in anthropic_key):
+        try:
+            import anthropic
+            client = anthropic.Anthropic(api_key=anthropic_key)
+            resp = client.messages.create(
+                model="claude-3-haiku-20240307",
+                max_tokens=2000,
+                messages=[{"role": "user", "content": prompt}]
+            )
+            print("[LLM] Anthropic responded successfully.")
+            return resp.content[0].text.strip()
+        except Exception as e:
+            print(f"[LLM] Anthropic call failed: {e}")
+
+    # ── 3. Ollama (local fallback — no API key needed) ────────────────────────
+    ollama_host = os.environ.get("OLLAMA_HOST", "http://ollama:11434")
+    ollama_model = os.environ.get("OLLAMA_MODEL", "qwen2.5-coder:7b-instruct")
+    try:
+        resp = http.post(
+            f"{ollama_host}/api/generate",
+            json={"model": ollama_model, "prompt": prompt, "stream": False},
+            timeout=15,
+        )
+        if resp.ok:
+            print("[LLM] Ollama responded successfully.")
+            return resp.json().get("response", "").strip()
+    except Exception as e:
+        print(f"[LLM] Ollama call failed: {e}")
+
+    print("[LLM] All providers failed — falling back to rule-based clustering.")
+    return None
+
+
+def _auto_draft_reply(cluster: dict) -> str | None:
+    """Generate a draft Slack reply for a cluster using RAG + Gemini. Non-blocking."""
+    try:
+        import sys
+        sys.path.insert(0, "/app")
+        from rag import graph_rag_query
+        title = cluster.get("title", "")
+        summary = cluster.get("summary", "")
+        question = f"{title} {summary}".strip()
+        context_items = graph_rag_query(question, top_k=3)
+        context_str = "\n".join(context_items) if context_items else "No prior context found."
+        prompt = (
+            "You are an AI support assistant for Asaar Medical.\n"
+            f"A Slack issue cluster has been detected:\n"
+            f"Title: {title}\n"
+            f"Summary: {summary}\n"
+            f"Intent: {cluster.get('intent', 'unknown')}\n"
+            f"Severity: {cluster.get('severity', 'medium')}\n"
+            f"Occurrences: {cluster.get('frequency_score', 1)}\n\n"
+            f"Relevant knowledge from past issues and guides:\n{context_str}\n\n"
+            "Write a concise Slack reply (2-4 sentences) that:\n"
+            "1. Acknowledges the issue\n"
+            "2. Provides actionable next steps based on the knowledge above\n"
+            "3. Mentions if this is a known recurring issue (occurrences > 1)\n"
+            "Professional but friendly tone. No markdown headers."
+        )
+        return _call_llm(prompt)
+    except Exception as e:
+        print(f"[AutoDraft] draft reply failed for '{cluster.get('title')}': {e}")
+        return None
+
+
+def _generate_gap_suggestion(cluster: dict, cluster_id: str, force: bool = False) -> None:
+    """
+    For clusters with gap_severity > 0.7, use the LLM to generate a GuideSuggestion
+    node in Neo4j — text that staff can add to an existing guide (or create a new one).
+
+    Skips silently if:
+      - An active suggestion already exists for this cluster (unless force=True)
+      - LLM returns nothing
+    This runs in a daemon thread so it never blocks the sync loop.
+    force=True: bypass gap_severity check and skip existing-suggestion guard (manual trigger).
+    """
+    try:
+        import sys
+        sys.path.insert(0, "/app")
+
+        # Only proceed if there's a real documentation gap (skip for manual triggers)
+        gap = float(cluster.get("gap_severity", 0.0))
+        if not force and gap <= 0.7:
+            print(f"[GapDetect] Skipping {cluster_id} — gap_severity={gap:.2f} ≤ 0.7")
+            return
+
+        # Skip if an active GuideSuggestion already exists (skip for manual triggers)
+        if not force:
+            existing = graph_db.query(
+                """
+                MATCH (g:GuideSuggestion)-[:SUGGESTED_FOR]->(c:Cluster {cluster_id: $cid})
+                WHERE g.state IS NULL OR g.state = 'active'
+                RETURN g.suggestion_id LIMIT 1
+                """,
+                {"cid": cluster_id},
+            )
+            if existing:
+                print(f"[GapDetect] Skipping {cluster_id} — active suggestion already exists")
+                return
+
+        title   = cluster.get("title", "")
+        summary = cluster.get("summary", "")
+
+        # Gather guide names currently in MinIO so the LLM can suggest where to add content
+        guide_list_str = "No guides uploaded yet."
+        try:
+            import storage
+            tenant_id = "asaar-medical"
+            raw = storage.list_guides(tenant_id)
+            names = [f["filename"] if isinstance(f, dict) else f for f in raw]
+            if names:
+                guide_list_str = ", ".join(names)
+        except Exception:
+            pass
+
+        prompt = (
+            "You are a documentation assistant for Asaar Medical, a medical practice "
+            "management software company.\n\n"
+            "A support cluster has been detected that does NOT have existing guide coverage. "
+            "Your job is to write the missing documentation so staff can handle this issue "
+            "in the future.\n\n"
+            f"Cluster title: {title}\n"
+            f"Cluster summary: {summary}\n"
+            f"Gap severity: {gap:.2f} (1.0 = completely undocumented)\n\n"
+            f"Existing guides: {guide_list_str}\n\n"
+            "Return ONLY a valid JSON object with these exact keys:\n"
+            "{\n"
+            '  "guide_name": "<name of existing guide to update, or new filename like \'zoom-troubleshooting.md\'>",\n'
+            '  "section_title": "<short heading for this new section>",\n'
+            '  "suggested_text": "<2-5 paragraphs of guide content — steps, explanations, FAQs>",\n'
+            '  "summary": "<one sentence describing what gap this fills>"\n'
+            "}"
+        )
+
+        raw_response = _call_llm(prompt)
+        if not raw_response:
+            return
+
+        # Parse the JSON response
+        text = raw_response.strip()
+        if text.startswith("```"):
+            lines = text.splitlines()
+            text = "\n".join(lines[1:-1] if lines[-1].strip() == "```" else lines[1:]).strip()
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            # Try to find the first {...}
+            start, end = text.find("{"), text.rfind("}")
+            if start != -1 and end > start:
+                try:
+                    data = json.loads(text[start:end+1])
+                except Exception:
+                    print(f"[GapDetect] Could not parse LLM JSON for {cluster_id}")
+                    return
+            else:
+                return
+
+        suggestion_id = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat()
+
+        graph_db.query(
+            """
+            CREATE (g:GuideSuggestion {
+                suggestion_id: $suggestion_id,
+                guide_name:    $guide_name,
+                section_title: $section_title,
+                suggested_text:$suggested_text,
+                summary:       $summary,
+                source_type:   'slack',
+                state:         'active',
+                created_at:    $now
+            })
+            WITH g
+            MATCH (c:Cluster {cluster_id: $cluster_id})
+            CREATE (g)-[:SUGGESTED_FOR]->(c)
+            """,
+            {
+                "suggestion_id":  suggestion_id,
+                "guide_name":     data.get("guide_name", "general-guide.md"),
+                "section_title":  data.get("section_title", title),
+                "suggested_text": data.get("suggested_text", ""),
+                "summary":        data.get("summary", title),
+                "now":            now,
+                "cluster_id":     cluster_id,
+            },
+        )
+        print(f"[GapDetect] Created GuideSuggestion {suggestion_id} for cluster {cluster_id} → {data.get('guide_name')}")
+    except Exception as e:
+        print(f"[GapDetect] Error generating suggestion for {cluster_id}: {e}")
+
+
+def _get_cluster_dominant_intent(cluster: dict) -> str:
+    """Derive a single intent for the cluster from intent_tags or fallback to summary classification."""
+    intent_tags = cluster.get("intent_tags", {})
+    if intent_tags:
+        # Return the most common non-noise intent, or the first value
+        from collections import Counter
+        counts = Counter(v for v in intent_tags.values() if v != "noise")
+        if counts:
+            return counts.most_common(1)[0][0]
+        # All tags are noise
+        return "noise"
+    # No intent_tags — classify from summary
+    return _classify_intent(cluster.get("summary", cluster.get("title", "")))
+
+
+def _archive_resolved_clusters():
+    """Mark clusters as archived if they were resolved more than 1 hour ago."""
+    graph_db.query(
+        """
+        MATCH (c:Cluster)
+        WHERE c.state = 'resolved'
+          AND c.resolved_at < datetime() - duration('PT1H')
+        SET c.state = 'archived'
+        """
+    )
+
+
+def run_sync_loop_threaded():
+    """
+    Thread-safe wrapper: runs the sync loop in a blocking thread so it never
+    blocks the asyncio event loop. Called from main.py startup via threading.Thread.
+    Also launches a sub-thread for standalone ClickUp task sync.
+    """
+    import time
+    import threading
+
+    print("Background Sync Engine starting (threaded)...")
+
+    # ── Standalone ClickUp sync sub-thread ────────────────────────────────────
+    def _clickup_sync_loop():
+        # Small initial delay so the app is fully started before first fetch
+        time.sleep(10)
+        while True:
+            try:
+                sync_clickup_standalone()
+                _auto_link_clickup_to_clusters()
+            except Exception as e:
+                print(f"[ClickUp Sync Loop] Error: {e}")
+            time.sleep(300)  # every 5 minutes
+
+    threading.Thread(target=_clickup_sync_loop, daemon=True, name="clickup-sync").start()
+    print("[ClickUp Sync] Standalone sync thread started")
+
+    # ── Main LLM clustering sync loop ─────────────────────────────────────────
+    while True:
+        try:
+            asyncio.run(_sync_once_blocking())
+        except Exception as e:
+            print(f"[Sync] Cycle error: {e}")
+        time.sleep(300)
+
+
+async def _sync_once_blocking():
+    """Single sync cycle — called from the thread wrapper."""
+    try:
+        await sync_once()
+    except Exception as e:
+        print(f"[Sync] sync_once error: {e}")
+
+
+async def run_sync_loop():
+    """
+    Background worker: fetches Slack messages + ClickUp tasks, groups them into
+    Cluster nodes via LLM (Anthropic → Ollama fallback), then writes to Neo4j.
+    Polls every 300 seconds.
+    """
+    print("Background Sync Engine starting...")
+    # Schema init is handled by FastAPI startup_event in main.py
+
+    while True:
+        try:
+            print("Running background sync cycle...")
+            tenant = get_tenant("asaar-medical")
+            if not tenant:
+                print("No tenant asaar-medical found. Skipping sync.")
+                await asyncio.sleep(300)
+                continue
+
+            slack_token = _get_slack_token(tenant)
+            clickup_token = _get_clickup_token(tenant)
+
+            # Fetch user display names once per sync cycle
+            user_map = _fetch_user_map(slack_token) if slack_token else {}
+
+            # ── 1. Fetch Slack Messages ───────────────────────────────────
+            slack_messages = []
+            if slack_token:
+                monitored_channels = _get_monitored_channels("asaar-medical", tenant)
+                # Build channel_id → channel_name lookup for enriching messages
+                channel_name_map = {ch["id"]: ch.get("name", ch["id"]) for ch in monitored_channels}
+                for ch in monitored_channels:
+                    msgs = _fetch_slack_messages(slack_token, ch["id"], ch.get("name", ch["id"]))
+                    slack_messages.extend(msgs)
+
+            # ── 2. Fetch ClickUp Tasks (for LLM clustering context) ───────────
+            # Standalone sync (sync_clickup_standalone) handles the live dashboard.
+            # Here we just pass open tasks into the LLM prompt so it can link them
+            # to Slack message clusters.
+            clickup_tasks = []
+            if clickup_token:
+                try:
+                    raw = _fetch_asaar_open_tasks(clickup_token)
+                    # Normalize to the shape expected by the LLM prompt builder
+                    clickup_tasks = [
+                        {
+                            "id":     t["task_id"],
+                            "name":   t["name"],
+                            "status": t["status"],
+                            "url":    t["url"],
+                        }
+                        for t in raw
+                    ]
+                except Exception as e:
+                    print(f"[Sync] ClickUp fetch for clustering failed: {e}")
+
+            print(
+                f"Fetched {len(slack_messages)} slack messages "
+                f"and {len(clickup_tasks)} clickup tasks."
+            )
+
+            # ── 3. Check guide coverage for each message topic ────────────
+            # (lightweight: only check first 10 messages to avoid too many DB calls)
+            guide_gap_hints = []
+            for sm in slack_messages[:10]:
+                covered = _check_guide_coverage(sm["text"][:100])
+                guide_gap_hints.append({"id": sm["id"], "covered": covered})
+
+            clusters = []
+
+            if slack_messages or clickup_tasks:
+                # ── 4. Build LLM prompt ───────────────────────────────────
+                messages_text = "\n".join(
+                    f"- ID: {sm['id']} | User: {sm['user']} | Channel: {sm.get('channel_id','')} | Text: {sm['text']}"
+                    for sm in slack_messages
+                )
+                tasks_text = "\n".join(
+                    f"- ID: {ct['id']} | Name: {ct['name']} | Status: {ct['status']}"
+                    for ct in clickup_tasks
+                )
+                guide_hints_text = "\n".join(
+                    f"- Message {hint['id']}: covered={hint['covered']}"
+                    for hint in guide_gap_hints
+                )
+                prompt = f"""You are analyzing support messages from a medical practice management software team.
+
+Group the following Slack messages and ClickUp tasks into SEPARATE clusters.
+Each cluster = ONE distinct issue, question, update request, or blocker.
+Do NOT group unrelated issues together just because they're from the same channel.
+
+Messages:
+{messages_text}
+
+Tasks:
+{tasks_text}
+
+Guide coverage hints (True = guide exists, False = gap):
+{guide_hints_text}
+
+Respond ONLY with valid JSON:
+{{
+  "clusters": [
+    {{
+      "cluster_id": "CLUSTER-1",
+      "title": "Short title for this specific issue",
+      "summary": "1-2 sentence summary of exactly what this issue is about",
+      "priority": "P0|P1|P2",
+      "gap_severity": 0.0,
+      "frequency_score": 1,
+      "slack_message_ids": ["msg_id1"],
+      "clickup_task_ids": ["task_id1"],
+      "intent_tags": {{"msg_id1": "issue", "msg_id2": "question"}}
+    }}
+  ]
+}}
+
+Rules:
+- P0 = system down, urgent blocker | P1 = significant issue | P2 = question or minor issue
+- gap_severity = 1.0 if no guide documentation exists for this topic, 0.0 if well-documented
+- Create one cluster per distinct issue — if 10 messages are about 5 different issues, create 5 clusters
+- Maximum 20 clusters per sync cycle
+- intent_tags: classify each message_id as one of: issue | update_request | process_blocker | question | noise"""
+
+                raw_response = _call_llm(prompt)
+
+                if raw_response:
+                    try:
+                        text = raw_response
+                        if text.startswith("```json"):
+                            text = text.split("```json")[1].split("```")[0].strip()
+                        elif text.startswith("```"):
+                            text = text.split("```")[1].split("```")[0].strip()
+                        data = json.loads(text)
+                        clusters = data.get("clusters", [])
+                    except Exception as e:
+                        print(f"Failed to parse LLM cluster response: {e}")
+                        print("Raw response:", raw_response[:500])
+                else:
+                    # LLM unavailable — build one cluster per message
+                    print("LLM unavailable. Building per-message clusters from raw data.")
+                    clusters = _create_fallback_clusters(slack_messages, clickup_tasks)
+
+            # ── 5. MERGE Cluster nodes in Neo4j ──────────────────────────
+            now = datetime.now(timezone.utc).isoformat()
+            for cluster in clusters:
+                cluster_id = cluster.get("cluster_id", "")
+                if not cluster_id:
+                    continue
+
+                _intent_to_severity = {
+                    "process_blocker": "urgent",
+                    "issue":           "high",
+                    "update_request":  "normal",
+                    "question":        "low",
+                    "noise":           "low",
+                }
+                dominant_intent = _get_cluster_dominant_intent(cluster)
+                auto_severity = _intent_to_severity.get(dominant_intent, "normal")
+
+                graph_db.query(
+                    """
+                    MERGE (c:Cluster {cluster_id: $cluster_id})
+                    SET c.title = $title,
+                        c.summary = $summary,
+                        c.state = 'active',
+                        c.priority = $priority,
+                        c.severity = CASE WHEN c.severity IS NULL THEN $severity ELSE c.severity END,
+                        c.gap_severity = $gap_severity,
+                        c.frequency_score = $frequency_score,
+                        c.recency_score = 1.0,
+                        c.created_at = CASE WHEN c.created_at IS NULL THEN $now ELSE c.created_at END,
+                        c.updated_at = $now
+                    """,
+                    {
+                        "cluster_id": cluster_id,
+                        "title": cluster.get("title", ""),
+                        "summary": cluster.get("summary", ""),
+                        "priority": cluster.get("priority", "P2"),
+                        "severity": auto_severity,
+                        "gap_severity": float(cluster.get("gap_severity", 0.5)),
+                        "frequency_score": int(cluster.get("frequency_score", 1)),
+                        "now": now,
+                    }
+                )
+
+                # ── Auto-draft reply + gap suggestion (non-blocking threads) ──
+                if _get_cluster_dominant_intent(cluster) != "noise":
+                    import threading
+                    def _draft_in_bg(c=cluster, cid=cluster_id):
+                        try:
+                            draft = _auto_draft_reply(c)
+                            if draft:
+                                graph_db.query(
+                                    "MATCH (c:Cluster {cluster_id: $cid}) "
+                                    "SET c.draft_reply = $dr, c.draft_reply_at = datetime()",
+                                    {"cid": cid, "dr": draft}
+                                )
+                                print(f"[AutoDraft] Stored draft reply for {cid}")
+                        except Exception as e:
+                            print(f"[AutoDraft] Error for {cid}: {e}")
+                    threading.Thread(target=_draft_in_bg, daemon=True).start()
+
+                    if float(cluster.get("gap_severity", 0.0)) > 0.7:
+                        def _gap_in_bg(c=cluster, cid=cluster_id):
+                            _generate_gap_suggestion(c, cid)
+                        threading.Thread(target=_gap_in_bg, daemon=True).start()
+
+                # Link SlackMessage → Cluster
+                # intent_tags may be provided by LLM response; fall back to rule-based
+                llm_intent_tags = cluster.get("intent_tags", {})  # {msg_id: intent_tag}
+                for sm_id in cluster.get("slack_message_ids", []):
+                    sm = next((m for m in slack_messages if m["id"] == sm_id), {})
+                    raw_user = sm.get("user", "")
+                    text = sm.get("text", "")
+                    intent_tag = llm_intent_tags.get(sm_id) or _classify_intent(text)
+                    graph_db.query(
+                        """
+                        MERGE (s:SlackMessage {message_id: $sm_id})
+                        SET s.text = $text,
+                            s.user = $user,
+                            s.user_name = $user_name,
+                            s.channel_id = $channel_id,
+                            s.channel_name = $channel_name,
+                            s.ts = $ts,
+                            s.intent_tag = CASE
+                                WHEN s.tag_corrected_by IS NOT NULL THEN s.intent_tag
+                                ELSE $intent_tag
+                            END
+                        WITH s
+                        MATCH (c:Cluster {cluster_id: $cluster_id})
+                        MERGE (s)-[:BELONGS_TO]->(c)
+                        """,
+                        {
+                            "sm_id": sm_id,
+                            "text": text,
+                            "user": raw_user,
+                            "user_name": user_map.get(raw_user, raw_user) if raw_user else "unknown",
+                            "channel_id": sm.get("channel_id", ""),
+                            "channel_name": sm.get("channel_name", sm.get("channel_id", "")),
+                            "ts": sm_id,  # ts IS the message id in Slack
+                            "intent_tag": intent_tag,
+                            "cluster_id": cluster_id,
+                        }
+                    )
+
+                # Link ClickUpTask → Cluster
+                for ct_id in cluster.get("clickup_task_ids", []):
+                    ct = next((t for t in clickup_tasks if t["id"] == ct_id), {})
+                    graph_db.query(
+                        """
+                        MERGE (t:ClickUpTask {task_id: $ct_id})
+                        SET t.title = $name,
+                            t.status = $status,
+                            t.clickup_url = $url
+                        WITH t
+                        MATCH (c:Cluster {cluster_id: $cluster_id})
+                        MERGE (t)-[:BELONGS_TO]->(c)
+                        """,
+                        {
+                            "ct_id": ct_id,
+                            "name": ct.get("name", ""),
+                            "status": ct.get("status", ""),
+                            "url": ct.get("url", ""),
+                            "cluster_id": cluster_id,
+                        }
+                    )
+
+            if clusters:
+                print(f"Successfully synced {len(clusters)} clusters to GraphDB.")
+                # Notify all connected WebSocket clients for this tenant
+                try:
+                    from routes.ws_routes import manager as ws_manager
+                    tenant_id = tenant.get("tenant_id", "")
+                    if tenant_id:
+                        await ws_manager.broadcast(tenant_id, {
+                            "type": "clusters_updated",
+                            "tenant_id": tenant_id,
+                            "count": len(clusters),
+                        })
+                except Exception as ws_err:
+                    print(f"WS broadcast failed (non-fatal): {ws_err}")
+
+            # ── 6. Archive resolved clusters older than 1 hour ────────────
+            _archive_resolved_clusters()
+
+            print("Background sync cycle completed.")
+
+        except Exception as e:
+            print(f"Sync error: {e}")
+
+        await asyncio.sleep(300)
+
+
+async def sync_once():
+    """Run a single sync cycle without the polling loop. Used by manual trigger."""
+    tenant = get_tenant("asaar-medical")
+    if not tenant:
+        print("No tenant found for manual sync")
+        return
+    try:
+        slack_token = _get_slack_token(tenant)
+        cu_token = _get_clickup_token(tenant)
+        channels = _get_monitored_channels("asaar-medical", tenant)
+
+        # Fetch data using the shared helper functions
+        slack_messages = []
+        channel_name_map = {ch["id"]: ch.get("name", ch["id"]) for ch in channels}
+        for ch in channels:
+            msgs = _fetch_slack_messages(slack_token, ch["id"], ch.get("name", ch["id"]))
+            slack_messages.extend(msgs)
+
+        clickup_tasks_raw = _fetch_asaar_open_tasks(cu_token) if cu_token else []
+        clickup_tasks = [
+            {"id": t["task_id"], "name": t["name"], "status": t["status"], "url": t["url"]}
+            for t in clickup_tasks_raw
+        ]
+        user_map = _fetch_user_map(slack_token) if slack_token else {}
+        now = datetime.now(timezone.utc).isoformat()
+
+        if not slack_messages and not clickup_tasks:
+            print("Manual sync: no messages/tasks to process")
+            return
+
+        # Guide coverage hints (first 10 messages)
+        guide_gap_hints = []
+        for sm in slack_messages[:10]:
+            covered = _check_guide_coverage(sm["text"][:100])
+            guide_gap_hints.append({"id": sm["id"], "covered": covered})
+
+        # Build prompt and call LLM
+        prompt = _build_cluster_prompt(slack_messages, clickup_tasks, guide_gap_hints)
+        raw_response = _call_llm(prompt)
+
+        clusters = []
+        if raw_response:
+            try:
+                text = raw_response
+                if text.startswith("```json"):
+                    text = text.split("```json")[1].split("```")[0].strip()
+                elif text.startswith("```"):
+                    text = text.split("```")[1].split("```")[0].strip()
+                data = json.loads(text)
+                clusters = data.get("clusters", [])
+            except Exception as e:
+                print(f"Failed to parse LLM cluster response in sync_once: {e}")
+                clusters = _create_fallback_clusters(slack_messages, clickup_tasks)
+        else:
+            print("LLM unavailable in sync_once. Building per-message clusters.")
+            clusters = _create_fallback_clusters(slack_messages, clickup_tasks)
+
+        for cluster in clusters:
+            cluster_id = cluster.get("cluster_id", "")
+            if not cluster_id:
+                continue
+            _intent_to_severity = {
+                "process_blocker": "urgent",
+                "issue":           "high",
+                "update_request":  "normal",
+                "question":        "low",
+                "noise":           "low",
+            }
+            dominant_intent = _get_cluster_dominant_intent(cluster)
+            auto_severity = _intent_to_severity.get(dominant_intent, "normal")
+
+            graph_db.query(
+                """
+                MERGE (c:Cluster {cluster_id: $cluster_id})
+                SET c.title=$title, c.summary=$summary, c.state='active',
+                    c.priority=$priority,
+                    c.severity=CASE WHEN c.severity IS NULL THEN $severity ELSE c.severity END,
+                    c.gap_severity=$gap_severity,
+                    c.frequency_score=$frequency_score, c.recency_score=1.0,
+                    c.created_at=CASE WHEN c.created_at IS NULL THEN $now ELSE c.created_at END,
+                    c.updated_at=$now
+                """,
+                {"cluster_id": cluster_id, "title": cluster.get("title", ""),
+                 "summary": cluster.get("summary", ""), "priority": cluster.get("priority", "P2"),
+                 "severity": auto_severity,
+                 "gap_severity": float(cluster.get("gap_severity", 0.5)),
+                 "frequency_score": int(cluster.get("frequency_score", 1)), "now": now}
+            )
+            # ── Auto-draft reply + gap suggestion (non-blocking threads) ──
+            if _get_cluster_dominant_intent(cluster) != "noise":
+                import threading
+                def _draft_in_bg(c=cluster, cid=cluster_id):
+                    try:
+                        draft = _auto_draft_reply(c)
+                        if draft:
+                            graph_db.query(
+                                "MATCH (c:Cluster {cluster_id: $cid}) "
+                                "SET c.draft_reply = $dr, c.draft_reply_at = datetime()",
+                                {"cid": cid, "dr": draft}
+                            )
+                            print(f"[AutoDraft] Stored draft reply for {cid}")
+                    except Exception as e:
+                        print(f"[AutoDraft] Error for {cid}: {e}")
+                threading.Thread(target=_draft_in_bg, daemon=True).start()
+
+                if float(cluster.get("gap_severity", 0.0)) > 0.7:
+                    def _gap_in_bg(c=cluster, cid=cluster_id):
+                        _generate_gap_suggestion(c, cid)
+                    threading.Thread(target=_gap_in_bg, daemon=True).start()
+
+            llm_intent_tags = cluster.get("intent_tags", {})
+            for sm_id in cluster.get("slack_message_ids", []):
+                sm = next((m for m in slack_messages if m.get("id") == sm_id or m.get("ts") == sm_id), {})
+                raw_user = sm.get("user", "")
+                text = sm.get("text", "")
+                intent_tag = llm_intent_tags.get(sm_id) or _classify_intent(text)
+                graph_db.query(
+                    """
+                    MERGE (s:SlackMessage {message_id: $sm_id})
+                    SET s.text=$text, s.user=$user, s.user_name=$user_name,
+                        s.channel_id=$channel_id, s.channel_name=$channel_name, s.ts=$ts,
+                        s.intent_tag = CASE
+                            WHEN s.tag_corrected_by IS NOT NULL THEN s.intent_tag
+                            ELSE $intent_tag
+                        END
+                    WITH s MATCH (c:Cluster {cluster_id: $cluster_id})
+                    MERGE (s)-[:BELONGS_TO]->(c)
+                    """,
+                    {"sm_id": sm_id, "text": text, "user": raw_user,
+                     "user_name": user_map.get(raw_user, raw_user) or "unknown",
+                     "channel_id": sm.get("channel_id", ""),
+                     "channel_name": sm.get("channel_name", sm.get("channel_id", "")),
+                     "ts": sm_id,
+                     "intent_tag": intent_tag, "cluster_id": cluster_id}
+                )
+        _archive_resolved_clusters()
+        print(f"Manual sync complete: {len(clusters)} clusters")
+    except Exception as e:
+        print(f"Manual sync error: {e}")

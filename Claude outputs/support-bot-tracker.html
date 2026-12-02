@@ -1,0 +1,423 @@
+<title>Asaar Support Bot Tracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@600;700;800&family=Source+Sans+3:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: tracker app — sticky tab bar; Overview (what needs me + sprint + health), Roadmap (sprints → tasks, editable), Decisions & log, How it works (static reference). */
+:root{
+  --bg:#f3f6f6; --surface:#ffffff; --sunk:#eaf0f0; --line:#d9e2e2; --fg:#122224; --muted:#5a6d70;
+  --accent:#0d6e6e; --accent-soft:#e1f0ef; --on-accent:#ffffff;
+  --ok:#1d7a46; --ok-soft:#e3f3e9; --warn:#a15c00; --warn-soft:#fbf0dc; --crit:#b42318; --crit-soft:#fbe5e2;
+  --off:#6b7b7e; --off-soft:#eceff0; --info:#2d5bb5; --info-soft:#e4ecfa;
+  --f-display:"Schibsted Grotesk","Segoe UI",system-ui,sans-serif;
+  --f-body:"Source Sans 3","Segoe UI",system-ui,sans-serif;
+  --f-mono:"JetBrains Mono",ui-monospace,"Cascadia Mono",Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#0d1617; --surface:#142122; --sunk:#101b1c; --line:#26393b; --fg:#e3eeee; --muted:#93a8aa;
+  --accent:#5cc2bd; --accent-soft:#163435; --on-accent:#08201f;
+  --ok:#5fcf8d; --ok-soft:#14301f; --warn:#f0b454; --warn-soft:#33270f; --crit:#f38b80; --crit-soft:#3a1916;
+  --off:#93a3a5; --off-soft:#1d2a2b; --info:#8fb0f0; --info-soft:#18243a; color-scheme:dark }}
+:root[data-theme="dark"]{
+  --bg:#0d1617; --surface:#142122; --sunk:#101b1c; --line:#26393b; --fg:#e3eeee; --muted:#93a8aa;
+  --accent:#5cc2bd; --accent-soft:#163435; --on-accent:#08201f;
+  --ok:#5fcf8d; --ok-soft:#14301f; --warn:#f0b454; --warn-soft:#33270f; --crit:#f38b80; --crit-soft:#3a1916;
+  --off:#93a3a5; --off-soft:#1d2a2b; --info:#8fb0f0; --info-soft:#18243a; color-scheme:dark }
+
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--fg);font:16px/1.5 var(--f-body);margin:0}
+.wrap{max-width:1080px;margin:0 auto;padding-inline:20px;padding-block:24px 64px;display:grid;gap:22px}
+h1,h2,h3{font-family:var(--f-display);margin:0;text-wrap:balance;letter-spacing:-.01em}
+h1{font-size:clamp(1.5rem,3.4vw,2.05rem);font-weight:800}
+h2{font-size:1.15rem;font-weight:700}
+h3{font-size:.98rem;font-weight:700}
+p{margin:0}
+.mono{font-family:var(--f-mono);font-size:.82em}
+.muted{color:var(--muted)}
+.eyebrow{font:600 .72rem/1 var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button,select,input,textarea{font:inherit;color:inherit}
+
+header.top{display:grid;gap:8px}
+.top-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}
+.lede{color:var(--muted);max-width:72ch}
+.conn{font:600 .74rem var(--f-mono);color:var(--muted)}
+
+nav.tabs{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);display:flex;gap:4px;overflow-x:auto;border-bottom:1px solid var(--line);padding-top:4px}
+nav.tabs button{background:none;border:0;border-bottom:2px solid transparent;padding:8px 12px;font-weight:600;color:var(--muted);cursor:pointer;white-space:nowrap}
+nav.tabs button[aria-selected="true"]{color:var(--accent);border-bottom-color:var(--accent)}
+.panel{display:grid;gap:20px}
+
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;display:grid;gap:12px;min-width:0}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;align-items:start}
+
+.pill{display:inline-flex;align-items:center;gap:6px;font:600 .72rem/1 var(--f-mono);letter-spacing:.03em;padding:5px 8px;border-radius:5px;white-space:nowrap}
+.pill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.s-ok,.s-done{color:var(--ok);background:var(--ok-soft)}
+.s-warn,.s-blocked{color:var(--warn);background:var(--warn-soft)}
+.s-crit{color:var(--crit);background:var(--crit-soft)}
+.s-off,.s-todo,.s-planned{color:var(--off);background:var(--off-soft)}
+.s-doing,.s-active{color:var(--info);background:var(--info-soft)}
+
+/* waiting on me */
+.gate-list{display:grid;gap:10px}
+.gate{border:1px solid var(--warn);background:var(--warn-soft);border-radius:10px;padding:12px 14px;display:grid;gap:4px}
+.gate .eyebrow{color:var(--warn)}
+.gate p{font-size:.93rem}
+
+.bar{height:8px;border-radius:4px;background:var(--off-soft);overflow:hidden;flex:1 1 160px}
+.bar i{display:block;height:100%;background:var(--accent)}
+.prog{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.prog .mono{color:var(--muted)}
+
+.health{display:grid}
+.hrow{display:grid;grid-template-columns:150px 104px minmax(0,1fr);gap:4px 14px;padding:10px 0;border-top:1px solid var(--line);align-items:start}
+.hrow:first-child{border-top:0;padding-top:0}
+.hrow b{font-weight:600}
+.hrow .v{min-width:0;font-size:.93rem}
+
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.fact{background:var(--surface);padding:12px 14px;display:grid;gap:2px}
+.fact b{font:700 1.35rem/1.1 var(--f-display);font-variant-numeric:tabular-nums}
+.fact span{color:var(--muted);font-size:.84rem}
+
+/* roadmap */
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:4px 12px;font-weight:600;font-size:.85rem;cursor:pointer}
+.chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.btn{border:1px solid var(--accent);background:var(--accent);color:var(--on-accent);border-radius:7px;padding:7px 14px;font-weight:600;cursor:pointer}
+.btn.ghost{background:transparent;color:var(--accent)}
+.btn:disabled{opacity:.5;cursor:default}
+.sprint{background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.sprint>summary{list-style:none;cursor:pointer;padding:12px 16px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center}
+.sprint>summary::-webkit-details-marker{display:none}
+.sprint>summary .nm{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;min-width:0}
+.sprint>summary .code{font:700 .8rem var(--f-mono);color:var(--accent)}
+.sprint>summary .meta{display:flex;gap:10px;align-items:center}
+.sprint .goal{padding:0 16px 12px;font-size:.92rem;color:var(--muted);display:grid;gap:4px}
+.sprint[open]>summary{border-bottom:1px solid var(--line)}
+.group-h{padding:8px 16px;background:var(--sunk);font:600 .74rem var(--f-mono);letter-spacing:.05em;text-transform:uppercase;color:var(--muted);border-top:1px solid var(--line)}
+.task{display:grid;grid-template-columns:62px minmax(0,1fr) auto;gap:4px 12px;padding:10px 16px;border-top:1px solid var(--line);align-items:start}
+.task .code{font:600 .78rem/1.7 var(--f-mono);color:var(--muted)}
+.task .t{min-width:0}
+.task .t b{font-weight:600}
+.task .t small{display:block;color:var(--muted);font-size:.86rem}
+.task .tags{display:flex;gap:6px;margin-top:3px;flex-wrap:wrap}
+.tag{font:600 .68rem var(--f-mono);color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:1px 6px}
+.tag.me{color:var(--warn);border-color:var(--warn)}
+.tag.p0{color:var(--crit);border-color:var(--crit)}
+.task.done .t b{color:var(--muted);text-decoration:line-through;text-decoration-color:var(--line)}
+select.st{border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:4px 6px;font:600 .78rem var(--f-mono)}
+.empty{color:var(--muted);font-size:.92rem;padding:12px 16px}
+
+form.add{display:grid;grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr)) auto;gap:8px;align-items:end}
+form.add label,form.note label{display:grid;gap:3px;font-size:.78rem;color:var(--muted);font-weight:600}
+form input,form select,form textarea{border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:7px 9px;width:100%}
+form.note{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
+
+/* decisions + log */
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.92rem}
+th,td{text-align:left;padding:8px 10px;border-top:1px solid var(--line);vertical-align:top}
+th{font:600 .72rem var(--f-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);border-top:0}
+td.d{font-family:var(--f-mono);font-size:.8rem;color:var(--muted);white-space:nowrap}
+.log{list-style:none;margin:0;padding:0;display:grid}
+.log li{display:grid;grid-template-columns:96px minmax(0,1fr);gap:10px;padding:9px 0;border-top:1px solid var(--line);font-size:.93rem}
+.log li:first-child{border-top:0}
+.log .who{font:600 .7rem var(--f-mono);color:var(--muted);margin-left:6px}
+
+/* how it works */
+.steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;counter-reset:s}
+.steps li{counter-increment:s;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:grid;gap:4px}
+.steps li::before{content:counter(s);font:700 .8rem var(--f-mono);color:var(--accent)}
+.steps li p{font-size:.9rem;color:var(--muted)}
+.llm{font:600 .7rem var(--f-mono);color:var(--warn);margin-left:4px}
+.kv{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.kv li{display:grid;grid-template-columns:120px minmax(0,1fr);gap:10px;font-size:.92rem}
+.kv li b{font-weight:600}
+.rules{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.rules li{font-size:.92rem;padding-left:12px;border-left:2px solid var(--accent)}
+
+.banner{border:1px dashed var(--line);border-radius:10px;padding:14px 16px;color:var(--muted);font-size:.93rem}
+.toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:8px 14px;border-radius:8px;font-size:.88rem;z-index:20}
+footer{color:var(--muted);font-size:.84rem;border-top:1px solid var(--line);padding-top:14px}
+
+@media (max-width:700px){
+  .hrow{grid-template-columns:1fr auto}.hrow .v{grid-column:1/-1}
+  .task{grid-template-columns:52px minmax(0,1fr)}.task .act{grid-column:2}
+  form.add{grid-template-columns:1fr 1fr}form.add .wide{grid-column:1/-1}
+  .kv li,.log li{grid-template-columns:1fr}
+}
+@media (prefers-reduced-motion:no-preference){.bar i{transition:width .4s ease}}
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <span class="eyebrow">Craft Bent Solutions · Asaar Medical</span>
+    <div class="top-row">
+      <h1>Asaar Support Bot Tracker</h1>
+      <span class="conn" id="conn">Connecting…</span>
+    </div>
+    <p class="lede" id="headline">Development source of truth for the Asaar AI support bot: what's blocked on you, the current sprint, system health, decisions and the full roadmap.</p>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    <button role="tab" id="tab-overview" aria-selected="true" data-tab="overview">Overview</button>
+    <button role="tab" id="tab-roadmap" aria-selected="false" data-tab="roadmap">Roadmap &amp; tasks</button>
+    <button role="tab" id="tab-decisions" aria-selected="false" data-tab="decisions">Decisions &amp; log</button>
+    <button role="tab" id="tab-how" aria-selected="false" data-tab="how">How it works</button>
+  </nav>
+
+  <!-- OVERVIEW -->
+  <section class="panel" id="p-overview" role="tabpanel" aria-labelledby="tab-overview">
+    <div class="grid2">
+      <div class="card">
+        <div class="toolbar"><h2>Waiting on you</h2><span class="mono muted" id="me-count"></span></div>
+        <div class="gate-list" id="me-list"><p class="muted">Loading…</p></div>
+      </div>
+      <div class="card">
+        <div class="toolbar"><h2 id="cur-name">Current sprint</h2><span class="pill s-active" id="cur-state" hidden>Active</span></div>
+        <p class="muted" id="cur-goal"></p>
+        <div class="prog"><div class="bar"><i id="cur-bar" style="width:0%"></i></div><span class="mono" id="cur-count"></span></div>
+        <div id="cur-next"></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="toolbar"><h2>System health</h2><span class="mono muted" id="asof"></span></div>
+      <div class="health" id="health"><p class="muted">Loading…</p></div>
+    </div>
+    <div class="facts" id="facts"></div>
+  </section>
+
+  <!-- ROADMAP -->
+  <section class="panel" id="p-roadmap" role="tabpanel" aria-labelledby="tab-roadmap" hidden>
+    <div class="toolbar">
+      <div class="chips" role="group" aria-label="Filter tasks">
+        <button class="chip" data-f="open" aria-pressed="true">Open</button>
+        <button class="chip" data-f="me" aria-pressed="false">Waiting on me</button>
+        <button class="chip" data-f="all" aria-pressed="false">All</button>
+        <button class="chip" data-f="done" aria-pressed="false">Done</button>
+      </div>
+      <button class="btn ghost" id="add-toggle" type="button">Add task</button>
+    </div>
+    <form class="add card" id="add-form" hidden>
+      <label class="wide">Task<input id="nt-title" required maxlength="160" placeholder="e.g. Upgrade Gemini to paid tier"></label>
+      <label>Sprint<select id="nt-sprint"></select></label>
+      <label>Owner<select id="nt-owner"><option>AI</option><option>Umair</option><option>Client</option></select></label>
+      <label>Priority<select id="nt-pri"><option>P0</option><option selected>P1</option><option>P2</option></select></label>
+      <button class="btn" type="submit">Save</button>
+    </form>
+    <div id="sprints"><p class="muted">Loading…</p></div>
+  </section>
+
+  <!-- DECISIONS -->
+  <section class="panel" id="p-decisions" role="tabpanel" aria-labelledby="tab-decisions" hidden>
+    <div class="card">
+      <h2>Decisions</h2>
+      <div class="tbl"><table><thead><tr><th>Date</th><th>Decision</th><th>Why</th></tr></thead><tbody id="decisions"></tbody></table></div>
+    </div>
+    <div class="card">
+      <h2>Change log</h2>
+      <form class="note" id="note-form">
+        <label>Add a note<input id="note-text" maxlength="400" placeholder="What changed or what you decided"></label>
+        <button class="btn" type="submit">Add</button>
+      </form>
+      <ul class="log" id="log"></ul>
+    </div>
+  </section>
+
+  <!-- HOW IT WORKS (reference) -->
+  <section class="panel" id="p-how" role="tabpanel" aria-labelledby="tab-how" hidden>
+    <div class="card" style="background:transparent;border:0;padding:0">
+      <h2>Per-message pipeline</h2>
+      <p class="muted">Every Slack message takes the same path: at most two AI calls, everything else plain Python.</p>
+      <ol class="steps">
+        <li><h3>Ingest</h3><p>Store the message with its thread. Replies join their thread's issue.</p></li>
+        <li><h3>Noise gate</h3><p>Thanks, emoji and chatter are stored for the dashboard and stop here.</p></li>
+        <li><h3>Classify <span class="llm">AI 1</span></h3><p>Intent, system and entities as strict JSON.</p></li>
+        <li><h3>Match</h3><p>Compare with open issues: similarity ≥ 0.80 joins, lower starts a new issue.</p></li>
+        <li><h3>Route</h3><p>A fixed decision tree picks what to look up and how to answer.</p></li>
+        <li><h3>Retrieve</h3><p>Guides, past resolutions and ClickUp status, each with its link.</p></li>
+        <li><h3>Draft <span class="llm">AI 2</span></h3><p>Reply text. The source link is added by code, never by the AI.</p></li>
+        <li><h3>Send</h3><p>Test channel only until test mode is off. Every draft is logged.</p></li>
+      </ol>
+    </div>
+    <div class="grid2">
+      <div class="card"><h3>Routing</h3><ul class="kv">
+        <li><b>Repeat issue</b><span>Reply with how it was fixed before, with the link.</span></li>
+        <li><b>Task done</b><span>Explain the fix; suggest a guide update.</span></li>
+        <li><b>Task open</b><span>Current status and owner.</span></li>
+        <li><b>New issue</b><span>Acknowledge; draft a ClickUp task for approval.</span></li>
+        <li><b>Feature request</b><span>Draft a feature task; acknowledge.</span></li>
+        <li><b>Question</b><span>Answer from guides, past threads and ClickUp.</span></li>
+        <li><b>Status request</b><span>Read the linked task and report.</span></li>
+      </ul></div>
+      <div class="card"><h3>Background jobs</h3><ul class="kv">
+        <li><b>ClickUp sync</b><span>Every 15 min. A closed task resolves its issue.</span></li>
+        <li><b>Guides worker</b><span>After a fix, drafts a guide suggestion from the thread and real guide text. Daily gap scan.</span></li>
+        <li><b>Sentinel</b><span>Every 15 min. SOP checks such as "closed-won deal → DocuSign within 24h". No AI.</span></li>
+        <li><b>Nightly cleanup</b><span>Expires old session data.</span></li>
+      </ul></div>
+      <div class="card"><h3>Stack</h3><ul class="kv">
+        <li><b>Storage</b><span>Postgres + pgvector for messages, issues, tasks, guides, Sentinel. DynamoDB for tenant settings, users, bot switch.</span></li>
+        <li><b>AI</b><span>Gemini 2.5 Flash, Claude fallback. Voyage voyage-3.5 embeddings (1024 dims).</span></li>
+        <li><b>Dashboard</b><span>React + Vite, FastAPI. MinIO locally, S3 in production.</span></li>
+        <li><b>Pipeline</b><span>AWS Lambda + SQS in production.</span></li>
+        <li><b>Removed</b><span>Neo4j and agent loops (Jul), Ollama (Oct).</span></li>
+      </ul></div>
+      <div class="card"><h3>Ground rules</h3><ul class="rules">
+        <li><b>Read only for now:</b> nothing is written to Slack, ClickUp or HubSpot.</li>
+        <li><b>Test mode is the one gate:</b> all posts go to the test channel until it's off.</li>
+        <li><b>Every answer cites a source;</b> no verifiable source means a human gets it.</li>
+        <li><b>CRM data is never stored;</b> Sentinel keeps pass/fail and a reference only.</li>
+        <li><b>One ClickUp task per issue,</b> enforced by the database.</li>
+        <li><b>Everything is logged:</b> drafts, sends and dashboard actions.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <footer>Data is live: Claude updates it as work lands, and changes you make here are saved for both of you. Specs: Asaar_V2_Spec.docx · Repo branch fix/s6-stabilize.</footer>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+(function(){
+  const S = { summary:null, components:[], sprints:[], tasks:[], decisions:[], log:[] };
+  let db = null, canWrite = false, filter = 'open';
+  const $ = id => document.getElementById(id);
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const today = () => new Date().toISOString().slice(0,10);
+  const fmtDate = d => { if(!d) return ''; const t = new Date(d + (d.length===10?'T12:00:00':'')); return isNaN(t) ? esc(d) : t.toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}); };
+  const STATUS = { todo:'To do', doing:'In progress', blocked:'Blocked', done:'Done' };
+  const SPRINT_STATE = { done:'Done', active:'Active', planned:'Planned' };
+  const HEALTH = { ok:'OK', warn:'Attention', crit:'Down', off:'Off' };
+  function toast(msg){ const t=$('toast'); t.textContent=msg; t.hidden=false; clearTimeout(toast._t); toast._t=setTimeout(()=>t.hidden=true,2600); }
+
+  // tabs (remember choice per viewer)
+  const tabs=[...document.querySelectorAll('nav.tabs button')];
+  function show(name){ tabs.forEach(b=>b.setAttribute('aria-selected', String(b.dataset.tab===name)));
+    ['overview','roadmap','decisions','how'].forEach(n=>$('p-'+n).hidden = n!==name);
+    try{ localStorage.setItem('asaar-tab',name);}catch(e){} }
+  tabs.forEach(b=>b.addEventListener('click',()=>show(b.dataset.tab)));
+  const hashTab = (location.hash||'').slice(1);
+  let saved=null; try{ saved=localStorage.getItem('asaar-tab'); }catch(e){}
+  show(['overview','roadmap','decisions','how'].includes(hashTab) ? hashTab : (saved && $('p-'+saved) ? saved : 'overview'));
+
+  document.querySelectorAll('.chip').forEach(c=>c.addEventListener('click',()=>{ filter=c.dataset.f;
+    document.querySelectorAll('.chip').forEach(x=>x.setAttribute('aria-pressed', String(x===c))); renderRoadmap(); }));
+
+  // ── render ──
+  const byOrder = (a,b)=>(a.order??999)-(b.order??999);
+  function sprintTasks(code){ return S.tasks.filter(t=>t.sprint===code).sort(byOrder); }
+  function activeSprint(){ return S.sprints.slice().sort(byOrder).find(s=>s.state==='active'); }
+
+  function renderOverview(){
+    const sm = S.summary || {};
+    if (sm.headline) $('headline').textContent = sm.headline;
+    $('asof').textContent = sm.as_of ? 'as of ' + fmtDate(sm.as_of) : '';
+    // waiting on me
+    const act = activeSprint();
+    const mine = S.tasks.filter(t=>t.owner==='Umair' && t.status!=='done').sort(byOrder);
+    const now = mine.filter(t=>act && t.sprint===act.code), later = mine.filter(t=>!(act && t.sprint===act.code));
+    $('me-count').textContent = mine.length ? mine.length + ' open' : '';
+    $('me-list').innerHTML = (now.length ? now.map(t=>`<div class="gate"><span class="eyebrow">${esc(t.code||'')} · ${esc(t.sprint||'')}${t.priority?' · '+esc(t.priority):''}</span><h3>${esc(t.title)}</h3>${t.detail?`<p>${esc(t.detail)}</p>`:''}</div>`).join('')
+      : '<p class="muted">Nothing in the current sprint is waiting on you.</p>')
+      + (later.length ? `<div><div class="eyebrow" style="margin:6px 0">Later</div>${later.map(t=>`<div class="hrow" style="grid-template-columns:62px minmax(0,1fr)"><span class="mono muted">${esc(t.code||'')}</span><span class="v">${esc(t.title)}</span></div>`).join('')}</div>` : '');
+    // current sprint
+    const sp = activeSprint();
+    if (sp){
+      const ts = sprintTasks(sp.code), done = ts.filter(t=>t.status==='done').length;
+      $('cur-name').textContent = sp.code + ' · ' + sp.name; $('cur-state').hidden=false;
+      $('cur-goal').textContent = sp.goal || '';
+      $('cur-bar').style.width = (ts.length ? Math.round(done/ts.length*100) : 0) + '%';
+      $('cur-count').textContent = `${done} of ${ts.length} done`;
+      const nxt = ts.filter(t=>t.status!=='done').slice(0,4);
+      $('cur-next').innerHTML = nxt.length ? '<div class="eyebrow" style="margin-bottom:6px">Next up</div>' + nxt.map(t=>`<div class="hrow" style="grid-template-columns:62px minmax(0,1fr) auto"><span class="mono muted">${esc(t.code||'')}</span><span class="v">${esc(t.title)}</span><span class="pill s-${esc(t.status)}">${STATUS[t.status]||esc(t.status)}</span></div>`).join('') : '';
+    } else { $('cur-name').textContent='Current sprint'; $('cur-goal').textContent='No sprint is marked active.'; $('cur-count').textContent=''; $('cur-next').innerHTML=''; }
+    // health
+    const comps = S.components.slice().sort(byOrder);
+    $('health').innerHTML = comps.length ? comps.map(c=>`<div class="hrow"><b>${esc(c.name)}</b><span class="pill s-${esc(c.state)}">${HEALTH[c.state]||esc(c.state)}</span><span class="v">${esc(c.note||'')}</span></div>`).join('')
+      : '<p class="muted">No components recorded yet.</p>';
+    const facts = Array.isArray(sm.facts) ? sm.facts : [];
+    $('facts').innerHTML = facts.map(f=>`<div class="fact"><b>${esc(f.value)}</b><span>${esc(f.label)}</span></div>`).join('');
+    $('facts').hidden = !facts.length;
+  }
+
+  function taskRow(t){
+    const sel = canWrite ? `<select class="st" data-id="${esc(t._id)}" aria-label="Status of ${esc(t.title)}">${Object.keys(STATUS).map(k=>`<option value="${k}"${k===t.status?' selected':''}>${STATUS[k]}</option>`).join('')}</select>`
+                         : `<span class="pill s-${esc(t.status)}">${STATUS[t.status]||esc(t.status)}</span>`;
+    const tags = [ t.owner ? `<span class="tag${t.owner==='Umair'?' me':''}">${esc(t.owner)}</span>`:'', t.priority?`<span class="tag${t.priority==='P0'?' p0':''}">${esc(t.priority)}</span>`:'', t.status==='done'&&t.updated?`<span class="tag">done ${esc(fmtDate(t.updated))}</span>`:'' ].join('');
+    return `<div class="task${t.status==='done'?' done':''}"><span class="code">${esc(t.code||'—')}</span><span class="t"><b>${esc(t.title)}</b>${t.detail?`<small>${esc(t.detail)}</small>`:''}<span class="tags">${tags}</span></span><span class="act">${sel}</span></div>`;
+  }
+  function passes(t){ if(filter==='all') return true; if(filter==='done') return t.status==='done'; if(filter==='me') return t.owner==='Umair' && t.status!=='done'; return t.status!=='done'; }
+
+  function renderRoadmap(){
+    const sps = S.sprints.slice().sort(byOrder);
+    $('nt-sprint').innerHTML = sps.filter(s=>s.state!=='done').map(s=>`<option value="${esc(s.code)}"${s.state==='active'?' selected':''}>${esc(s.code)} · ${esc(s.name)}</option>`).join('');
+    if(!sps.length){ $('sprints').innerHTML = '<p class="banner">No sprints yet. Claude adds the roadmap here; you can add tasks once a sprint exists.</p>'; return; }
+    let openState={}; document.querySelectorAll('details.sprint').forEach(d=>openState[d.dataset.code]=d.open);
+    $('sprints').innerHTML = sps.map(s=>{
+      const ts = sprintTasks(s.code), done = ts.filter(t=>t.status==='done').length;
+      const shown = ts.filter(passes);
+      const groups=[]; shown.forEach(t=>{ const g=t.group||''; let G=groups.find(x=>x.g===g); if(!G){G={g,items:[]};groups.push(G);} G.items.push(t); });
+      const body = shown.length ? groups.map(G=>(G.g?`<div class="group-h">${esc(G.g)}</div>`:'')+G.items.map(taskRow).join('')).join('') : `<p class="empty">${ts.length ? 'No tasks match this filter.' : 'No tasks yet.'}</p>`;
+      const open = s.code in openState ? openState[s.code] : s.state==='active' || (filter==='me' && shown.length>0);
+      return `<details class="sprint" data-code="${esc(s.code)}"${open?' open':''}><summary><span class="nm"><span class="code">${esc(s.code)}</span><h3>${esc(s.name)}</h3><span class="mono muted">${esc(s.dates||'')}</span></span><span class="meta"><span class="mono muted">${done}/${ts.length}</span><span class="pill s-${esc(s.state)}">${SPRINT_STATE[s.state]||esc(s.state)}</span></span></summary>${s.goal||s.done_when?`<div class="goal">${s.goal?`<p>${esc(s.goal)}</p>`:''}${s.done_when?`<p><b>Done when:</b> ${esc(s.done_when)}</p>`:''}</div>`:''}${body}</details>`;
+    }).join('');
+    document.querySelectorAll('select.st').forEach(el=>el.addEventListener('change', async ()=>{
+      el.disabled=true;
+      try{ await db.doc('tasks/'+el.dataset.id).update({status:el.value, updated: today()}); toast('Status saved'); }
+      catch(e){ toast(e && e.code==='invalid_argument' ? 'You can view this tracker but not change it.' : 'Could not save. Try again.'); el.disabled=false; }
+    }));
+  }
+
+  function renderDecisions(){
+    const ds = S.decisions.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+    $('decisions').innerHTML = ds.length ? ds.map(d=>`<tr><td class="d">${esc(fmtDate(d.date))}</td><td><b>${esc(d.title)}</b>${d.choice?`<br>${esc(d.choice)}`:''}</td><td class="muted">${esc(d.why||'')}</td></tr>`).join('') : '<tr><td colspan="3" class="muted">No decisions recorded yet.</td></tr>';
+    const ls = S.log.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date)) || String(b.created||'').localeCompare(String(a.created||'')));
+    $('log').innerHTML = ls.length ? ls.map(l=>`<li><span class="mono muted">${esc(fmtDate(l.date))}</span><span>${esc(l.text)}<span class="who">${l.source==='claude'?'Claude':'you'}</span></span></li>`).join('') : '<li class="muted">No entries yet.</li>';
+  }
+
+  function renderAll(){ renderOverview(); renderRoadmap(); renderDecisions();
+    $('add-toggle').hidden = !canWrite; $('note-form').hidden = !canWrite; }
+
+  // ── forms ──
+  $('add-toggle').addEventListener('click',()=>{ const f=$('add-form'); f.hidden=!f.hidden; if(!f.hidden) $('nt-title').focus(); });
+  $('add-form').addEventListener('submit', async e=>{
+    e.preventDefault(); if(!db) return;
+    const title=$('nt-title').value.trim(); if(!title) return;
+    const sprint=$('nt-sprint').value;
+    const n = S.tasks.filter(t=>t.sprint===sprint).length;
+    const btn=e.submitter; if(btn) btn.disabled=true;
+    try{ await db.collection('tasks').add({ title, sprint, owner:$('nt-owner').value, priority:$('nt-pri').value, status:'todo', group:'Added', order: 900+n, code:'', detail:'', updated: today(), source:'page' });
+      $('nt-title').value=''; $('add-form').hidden=true; toast('Task added'); }
+    catch(err){ toast(err && err.code==='invalid_argument' ? 'You can view this tracker but not change it.' : 'Could not add the task. Try again.'); }
+    finally{ if(btn) btn.disabled=false; }
+  });
+  $('note-form').addEventListener('submit', async e=>{
+    e.preventDefault(); if(!db) return;
+    const text=$('note-text').value.trim(); if(!text) return;
+    try{ await db.collection('log').add({ date: today(), created: new Date().toISOString(), text, source:'page' }); $('note-text').value=''; toast('Note added'); }
+    catch(err){ toast('Could not add the note. Try again.'); }
+  });
+
+  // ── data ──
+  function fail(e){ $('conn').textContent = (e && e.code==='revoked') ? 'Live data unavailable' : 'Reconnecting…'; }
+  function sub(name){ db.collection(name).onSnapshot(snap=>{ S[name] = snap.docs.map(d=>Object.assign({_id:d.id}, d.data())); $('conn').textContent='Live'; renderAll(); }, fail); }
+
+  renderAll();
+  (async()=>{
+    if(!window.claude || !window.claude.use){ $('conn').textContent='Offline copy'; $('me-list').innerHTML=$('health').innerHTML='<p class="muted">Open this page in Claude to see live data.</p>'; return; }
+    db = await window.claude.use('db');
+    if(!db){ $('conn').textContent='Live data unavailable'; $('me-list').innerHTML=$('health').innerHTML='<p class="muted">Live data isn\'t available in this view.</p>'; $('sprints').innerHTML='<p class="banner">Live data isn\'t available in this view.</p>'; return; }
+    const user = await window.claude.use('user');
+    let c = null; try{ c = user ? await user.can('data.write') : null; }catch(e){}
+    canWrite = c !== false;
+    db.doc('status/summary').onSnapshot(s=>{ S.summary = s.exists ? s.data() : null; $('conn').textContent='Live'; renderAll(); }, fail);
+    ['components','sprints','tasks','decisions','log'].forEach(sub);
+  })();
+})();
+</script>

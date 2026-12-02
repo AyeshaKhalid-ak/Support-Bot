@@ -1,0 +1,36 @@
+{
+  "generated_at": "2026-07-14T14:47:24.809981+00:00",
+  "phase": "V2 Phase 1 — Neo4j + DynamoDB → Postgres single store",
+  "environment": "local docker stack (asaar-postgres / asaar-neo4j / dynamodb-local)",
+  "source_counts": {
+    "clusters": 135,
+    "clickup_tasks": 26,
+    "messages": 798,
+    "guide_suggestions": 26,
+    "entity_profiles": 0,
+    "users": 1
+  },
+  "postgres_counts": {
+    "clusters": 135,
+    "messages": 798,
+    "clickup_tasks": 26,
+    "guide_suggestions": 26,
+    "entity_profiles": 0,
+    "users": 1
+  },
+  "orphan_checks": {
+    "messages_without_cluster": 2,
+    "clusters_multi_task_violation": 0,
+    "clusters_without_embedding": 0,
+    "tasks_unlinked": 24
+  },
+  "likely_duplicate_clusters_sim>=0.90": 87,
+  "status": "OK",
+  "notes": [
+    "Neo4j had 354 ClickUpTask nodes for only 26 unique task_ids and 1683 message rows fanning out from 798 unique messages — the V1 duplication problem, deduplicated on migration.",
+    "87 of 135 clusters have a >=0.90-similarity sibling: quantified evidence of the broken V1 dedup. Cluster merge is a P2 follow-up (matcher.py will attach instead of create going forward).",
+    "voyage-2 was sunset by Voyage AI; all embeddings now use voyage-3.5 (1024 dims, same column). Existing guide chunks in document_chunks still carry voyage-2 vectors and must be re-embedded (folded into P3 guide sync).",
+    "Acceptance verified: similarity search returned correctly ranked clusters for 4/4 test queries; /api/operations/hub and /api/slack/triage serve from Postgres (HTTP 200); asaar-neo4j container stopped Jul 14 (data retained 30 days).",
+    "24 unlinked tasks are ClickUp mirror rows whose clusters were deduplicated; harmless, cleaned up by the P3 sync worker's weekly reconciliation."
+  ]
+}

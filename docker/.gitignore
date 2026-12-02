@@ -1,0 +1,22 @@
+# ─────────────────────────────────────────────────────────────
+# NEVER commit these files
+# ─────────────────────────────────────────────────────────────
+
+# Environment variables (contains API keys and passwords)
+.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+*.egg-info/
+
+# macOS
+.DS_Store
+
+# Editor
+.vscode/
+.idea/
+*.swp

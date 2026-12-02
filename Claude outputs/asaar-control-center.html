@@ -1,0 +1,327 @@
+<title>Asaar Bot Control Center</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@600;700;800&family=Source+Sans+3:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: one scrolling ops sheet — status first, then this sprint, then how it works, then history. */
+:root{
+  --bg:#f3f6f6; --surface:#ffffff; --line:#d9e2e2; --fg:#122224; --muted:#5a6d70;
+  --accent:#0d6e6e; --accent-soft:#e1f0ef;
+  --ok:#1d7a46; --ok-soft:#e3f3e9; --warn:#a15c00; --warn-soft:#fbf0dc; --crit:#b42318; --crit-soft:#fbe5e2;
+  --off:#6b7b7e; --off-soft:#eceff0;
+  --f-display:"Schibsted Grotesk", "Segoe UI", system-ui, sans-serif;
+  --f-body:"Source Sans 3", "Segoe UI", system-ui, sans-serif;
+  --f-mono:"JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#0d1617; --surface:#142122; --line:#26393b; --fg:#e3eeee; --muted:#93a8aa;
+  --accent:#5cc2bd; --accent-soft:#163435;
+  --ok:#5fcf8d; --ok-soft:#14301f; --warn:#f0b454; --warn-soft:#33270f; --crit:#f38b80; --crit-soft:#3a1916;
+  --off:#93a3a5; --off-soft:#1d2a2b; color-scheme:dark }}
+:root[data-theme="dark"]{
+  --bg:#0d1617; --surface:#142122; --line:#26393b; --fg:#e3eeee; --muted:#93a8aa;
+  --accent:#5cc2bd; --accent-soft:#163435;
+  --ok:#5fcf8d; --ok-soft:#14301f; --warn:#f0b454; --warn-soft:#33270f; --crit:#f38b80; --crit-soft:#3a1916;
+  --off:#93a3a5; --off-soft:#1d2a2b; color-scheme:dark }
+
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:16px/1.5 var(--f-body);margin:0}
+.wrap{max-width:1040px;margin:0 auto;padding-inline:20px;padding-block:28px 64px;display:grid;gap:40px}
+h1,h2,h3{font-family:var(--f-display);margin:0;text-wrap:balance;letter-spacing:-.01em}
+h1{font-size:clamp(1.6rem,3.6vw,2.2rem);font-weight:800}
+h2{font-size:1.25rem;font-weight:700}
+h3{font-size:1rem;font-weight:700}
+p{margin:0}
+.mono{font-family:var(--f-mono);font-size:.82em}
+.eyebrow{font:600 .72rem/1 var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* header */
+header{display:grid;gap:14px}
+.head-row{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px 20px}
+.lede{color:var(--muted);max-width:68ch}
+nav.jump{display:flex;flex-wrap:wrap;gap:6px}
+nav.jump a{font:600 .85rem var(--f-body);text-decoration:none;color:var(--fg);border:1px solid var(--line);background:var(--surface);padding:5px 12px;border-radius:999px}
+nav.jump a:hover{border-color:var(--accent);color:var(--accent)}
+
+section{display:grid;gap:16px;scroll-margin-top:16px}
+.sec-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 16px}
+.sec-head p{color:var(--muted);font-size:.92rem}
+
+/* status board */
+.board{background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.row{display:grid;grid-template-columns:150px 118px minmax(0,1fr);gap:4px 16px;padding:12px 16px;border-top:1px solid var(--line);align-items:start}
+.row:first-child{border-top:0}
+.row .k{font-weight:600}
+.row .v{min-width:0;color:var(--fg)}
+.row .v small{display:block;color:var(--muted);font-size:.86rem}
+.pill{display:inline-flex;align-items:center;gap:6px;font:600 .74rem/1 var(--f-mono);letter-spacing:.03em;padding:5px 8px;border-radius:5px;white-space:nowrap;justify-self:start}
+.pill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.ok{color:var(--ok);background:var(--ok-soft)}
+.warn{color:var(--warn);background:var(--warn-soft)}
+.crit{color:var(--crit);background:var(--crit-soft)}
+.off{color:var(--off);background:var(--off-soft)}
+.acc{color:var(--accent);background:var(--accent-soft)}
+
+/* numbers */
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.fact{background:var(--surface);padding:12px 14px;display:grid;gap:2px}
+.fact b{font:700 1.45rem/1.1 var(--f-display);font-variant-numeric:tabular-nums}
+.fact span{color:var(--muted);font-size:.85rem}
+
+/* gates */
+.gates{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.gate{border:1px solid var(--warn);background:var(--warn-soft);border-radius:10px;padding:14px 16px;display:grid;gap:6px}
+.gate .eyebrow{color:var(--warn)}
+.gate p{font-size:.95rem}
+
+/* sprint */
+.waves{display:grid;gap:14px}
+.wave{background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.wave-h{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px;padding:10px 16px;background:var(--accent-soft)}
+.wave-h h3{color:var(--accent)}
+.wave-h span{font:600 .78rem var(--f-mono);color:var(--muted)}
+.task{display:grid;grid-template-columns:62px minmax(0,1fr) auto;gap:4px 12px;padding:10px 16px;border-top:1px solid var(--line);align-items:start}
+.task .id{font:600 .8rem/1.6 var(--f-mono);color:var(--muted)}
+.task .t{min-width:0}
+.task .t b{font-weight:600}
+.task .t small{display:block;color:var(--muted);font-size:.86rem}
+.task.done .t b{color:var(--muted);text-decoration:line-through;text-decoration-color:var(--line)}
+.progress{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.bar{flex:1 1 220px;height:8px;border-radius:4px;background:var(--off-soft);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--accent)}
+
+/* how it works */
+.steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;counter-reset:s}
+.steps li{counter-increment:s;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:grid;gap:4px}
+.steps li::before{content:counter(s);font:700 .8rem var(--f-mono);color:var(--accent)}
+.steps li p{font-size:.9rem;color:var(--muted)}
+.llm{font:600 .7rem var(--f-mono);color:var(--warn);margin-left:4px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;align-items:start}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;display:grid;gap:10px;min-width:0}
+.tree{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.tree li{display:grid;grid-template-columns:118px minmax(0,1fr);gap:10px;font-size:.92rem}
+.tree li b{font-weight:600}
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.92rem}
+th,td{text-align:left;padding:8px 10px;border-top:1px solid var(--line);vertical-align:top}
+th{font:600 .72rem var(--f-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);border-top:0}
+td:first-child{font-weight:600;white-space:nowrap}
+.rules{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.rules li{font-size:.92rem;padding-left:14px;border-left:2px solid var(--accent)}
+.rules li b{font-weight:600}
+
+/* history */
+.timeline{list-style:none;margin:0;padding:0;display:grid;gap:0;border-left:2px solid var(--line);margin-left:6px}
+.timeline li{position:relative;padding:0 0 18px 20px;display:grid;gap:2px}
+.timeline li::before{content:"";position:absolute;left:-7px;top:6px;width:12px;height:12px;border-radius:50%;background:var(--surface);border:2px solid var(--accent)}
+.timeline li:last-child{padding-bottom:0}
+.timeline .when{font:600 .78rem var(--f-mono);color:var(--muted)}
+.timeline p{font-size:.92rem;color:var(--muted)}
+details{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 16px}
+summary{cursor:pointer;font-weight:600}
+details ul{margin:10px 0 0;padding-left:18px;font-size:.9rem;color:var(--muted);display:grid;gap:4px}
+footer{color:var(--muted);font-size:.85rem;border-top:1px solid var(--line);padding-top:16px}
+
+@media (max-width:640px){
+  .row{grid-template-columns:1fr auto}
+  .row .v{grid-column:1 / -1}
+  .task{grid-template-columns:52px minmax(0,1fr)}
+  .task .pill{grid-column:2}
+  .tree li{grid-template-columns:1fr}
+}
+</style>
+
+<div class="wrap">
+
+<header>
+  <span class="eyebrow">Craft Bent Solutions · Asaar Medical · as of 5 Oct 2026</span>
+  <div class="head-row">
+    <h1>Asaar Bot Control Center</h1>
+    <span class="pill warn">Local stack · no live data yet</span>
+  </div>
+  <p class="lede">The AI support bot that reads Asaar's Slack support channels, groups messages into issues, answers from the guides and ClickUp, and flags process misses. This page shows where it stands, what's being fixed now, and how it works.</p>
+  <nav class="jump" aria-label="Sections">
+    <a href="#now">Status</a><a href="#sprint">Current sprint</a><a href="#how">How it works</a><a href="#history">History</a>
+  </nav>
+</header>
+
+<!-- ───────── STATUS ───────── -->
+<section id="now">
+  <div class="sec-head">
+    <h2>Status</h2>
+    <p>From the 5 Oct live audit and today's fixes.</p>
+  </div>
+
+  <div class="gates">
+    <div class="gate">
+      <span class="eyebrow">Needs Umair · Gate 1</span>
+      <h3>Paste the Slack bot token</h3>
+      <p>The token in <span class="mono">docker/.env</span> line 42 is valid (checked 5 Oct, reads both channels). Paste it into Dashboard → Channels → Bot token and save. The field currently holds the login password.</p>
+    </div>
+    <div class="gate">
+      <span class="eyebrow">Needs Umair · Gate 2</span>
+      <h3>Choose how live messages come in</h3>
+      <p>Deploy the Lambda to AWS, add a local Slack events route, or poll Slack on a schedule (read-only). Recommended for local use: scheduled polling.</p>
+    </div>
+  </div>
+
+  <div class="board" role="table" aria-label="Component status">
+    <div class="row" role="row"><span class="k">Dashboard + API</span><span class="pill ok">Running</span><span class="v">FastAPI v2 + React on localhost. All tabs load, including ClickUp (fixed 5 Oct).<small>Neo4j and Ollama removed from the stack 5 Oct. Their data volumes are kept on disk for rollback.</small></span></div>
+    <div class="row" role="row"><span class="k">Slack data</span><span class="pill crit">Frozen</span><span class="v">Newest message is from 14 Jul. Nothing is ingesting locally.<small>The message pipeline only exists as a Lambda, and it isn't running here. Waits on Gate 2.</small></span></div>
+    <div class="row" role="row"><span class="k">Slack token</span><span class="pill warn">Re-enter</span><span class="v">Valid token exists; the dashboard has the wrong value saved.<small>Waits on Gate 1.</small></span></div>
+    <div class="row" role="row"><span class="k">Replies</span><span class="pill off">Off</span><span class="v">The bot sends nothing. Slack output is disabled and review mode is on.<small>When enabled, every post goes to the test channel until test mode is switched off.</small></span></div>
+    <div class="row" role="row"><span class="k">ClickUp</span><span class="pill ok">Read only</span><span class="v">Task status syncs into the database every 15 min. Task creation is disabled.<small>Only 2 of 26 mirrored tasks are linked to an issue. Re-linking is S6-13.</small></span></div>
+    <div class="row" role="row"><span class="k">Sentinel checks</span><span class="pill off">All off</span><span class="v">4 rules, all disabled. Missing connector keys now show as "skipped", not errors.<small>Needs HubSpot / DocuSign / Aloware / HumbleFax read keys and client sign-off.</small></span></div>
+    <div class="row" role="row"><span class="k">AI models</span><span class="pill warn">Limited</span><span class="v">Gemini 2.5 Flash first, Claude as fallback. Embeddings: Voyage voyage-3.5.<small>Gemini free tier is 250 requests a day (last checked Jul). A paid tier or working Claude key is needed before going live.</small></span></div>
+    <div class="row" role="row"><span class="k">Data quality</span><span class="pill warn">Needs cleanup</span><span class="v">252 imported messages have no text, and 30 issues are duplicate auto-splits.<small>Cleanup is S6-12, after live ingestion starts.</small></span></div>
+  </div>
+
+  <div class="facts">
+    <div class="fact"><b>135</b><span>issue clusters · 127 open</span></div>
+    <div class="fact"><b>798</b><span>Slack messages stored</span></div>
+    <div class="fact"><b>26</b><span>ClickUp tasks mirrored</span></div>
+    <div class="fact"><b>15</b><span>guides · 150 indexed chunks</span></div>
+    <div class="fact"><b>26</b><span>guide suggestions</span></div>
+    <div class="fact"><b>0</b><span>replies sent</span></div>
+  </div>
+</section>
+
+<!-- ───────── SPRINT ───────── -->
+<section id="sprint">
+  <div class="sec-head">
+    <h2>Current sprint · S6 Stabilize</h2>
+    <p>Run by AI in waves; the two gates are the only steps that need you.</p>
+  </div>
+  <div class="progress">
+    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="16" aria-valuenow="9" aria-label="Sprint progress"><i style="width:56%"></i></div>
+    <span class="mono">9 of 16 done · committed as 05d879b on branch fix/s6-stabilize (not pushed)</span>
+  </div>
+
+  <div class="waves">
+    <div class="wave">
+      <div class="wave-h"><h3>Wave A · no gates</h3><span>done 5 Oct</span></div>
+      <div class="task done"><span class="id">S6-03</span><span class="t"><b>ClickUp tab reads from the database</b><small>The open-tasks view crashed on deleted Neo4j code.</small></span><span class="pill ok">Done</span></div>
+      <div class="task done"><span class="id">S6-04</span><span class="t"><b>Remove remaining Neo4j code</b><small>Tests rewritten for the database: 11 of 11 pass.</small></span><span class="pill ok">Done</span></div>
+      <div class="task done"><span class="id">S6-05</span><span class="t"><b>Stop the Sentinel error loop</b><small>Missing keys now mark a rule "skipped", once a day.</small></span><span class="pill ok">Done</span></div>
+      <div class="task done"><span class="id">S6-06</span><span class="t"><b>Clear the stuck Slack backfill</b><small>Runs with no progress for 2 hours now show as stopped.</small></span><span class="pill ok">Done</span></div>
+      <div class="task done"><span class="id">S6-07</span><span class="t"><b>Remove Neo4j and Ollama from the stack</b><small>Stack restarted healthy with all data intact.</small></span><span class="pill ok">Done</span></div>
+      <div class="task done"><span class="id">S6-08</span><span class="t"><b>Correct the Tools page</b><small>voyage-3.5, 0.80 threshold, ClickUp space ID. Also fixed: saving Tools always crashed.</small></span><span class="pill ok">Done</span></div>
+      <div class="task done"><span class="id">S6-09</span><span class="t"><b>Honest Bot Control status</b><small>Shows when the last message arrived and warns when nothing is coming in.</small></span><span class="pill ok">Done</span></div>
+      <div class="task done"><span class="id">S6-14</span><span class="t"><b>Git cleanup</b><small>Line endings normalised, cache files untracked, work committed locally.</small></span><span class="pill ok">Done</span></div>
+      <div class="task done"><span class="id">S6-15</span><span class="t"><b>Replace the old control center</b><small>This page.</small></span><span class="pill ok">Done</span></div>
+    </div>
+
+    <div class="wave">
+      <div class="wave-h"><h3>Gate 1 → Wave B</h3><span>after the Slack token</span></div>
+      <div class="task"><span class="id">S6-01</span><span class="t"><b>Paste the Slack bot token</b><small>Umair. Claude can't enter live credentials.</small></span><span class="pill warn">Umair</span></div>
+      <div class="task"><span class="id">S6-02</span><span class="t"><b>Check the Slack tab loads live</b></span><span class="pill off">Waiting</span></div>
+      <div class="task"><span class="id">S6-13</span><span class="t"><b>Re-link the 24 unlinked ClickUp tasks</b><small>Read-only from ClickUp.</small></span><span class="pill off">Waiting</span></div>
+    </div>
+
+    <div class="wave">
+      <div class="wave-h"><h3>Gate 2 → Wave C</h3><span>after the ingestion decision</span></div>
+      <div class="task"><span class="id">S6-10</span><span class="t"><b>Decide how live messages come in</b><small>Recommended: scheduled read-only polling.</small></span><span class="pill warn">Umair</span></div>
+      <div class="task"><span class="id">S6-11</span><span class="t"><b>Build it and backfill 30 days</b><small>Messages run through the pipeline; replies stay off.</small></span><span class="pill off">Waiting</span></div>
+      <div class="task"><span class="id">S6-12</span><span class="t"><b>Hide empty messages, merge duplicate issues</b><small>Filtered, not deleted. Merge where similarity ≥ 0.90.</small></span><span class="pill off">Waiting</span></div>
+    </div>
+
+    <div class="wave">
+      <div class="wave-h"><h3>Close</h3><span>last</span></div>
+      <div class="task"><span class="id">S6-16</span><span class="t"><b>Re-run the 5 Oct audit</b><small>Done when: ClickUp tab works, newest message under 24h old, no Sentinel errors, no Neo4j or Ollama.</small></span><span class="pill off">Waiting</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ───────── HOW IT WORKS ───────── -->
+<section id="how">
+  <div class="sec-head">
+    <h2>How it works</h2>
+    <p>Every Slack message takes the same path. Two AI calls at most; the rest is plain Python.</p>
+  </div>
+
+  <ol class="steps">
+    <li><h3>Ingest</h3><p>Store the message with its thread. A reply joins its thread's issue.</p></li>
+    <li><h3>Noise gate</h3><p>Thanks, emoji and chatter are stored for the dashboard and stop here.</p></li>
+    <li><h3>Classify <span class="llm">AI call 1</span></h3><p>Intent, system and entities as strict JSON.</p></li>
+    <li><h3>Match</h3><p>Compare with open issues. Similarity ≥ 0.80 joins the issue; lower starts a new one.</p></li>
+    <li><h3>Route</h3><p>A fixed decision tree picks what to look up and how to answer.</p></li>
+    <li><h3>Retrieve</h3><p>Guides, past resolutions and ClickUp status, each with its link.</p></li>
+    <li><h3>Draft <span class="llm">AI call 2</span></h3><p>The reply text. The source link is added by code, not the AI.</p></li>
+    <li><h3>Send</h3><p>Only to the test channel until test mode is off. Every draft is logged.</p></li>
+  </ol>
+
+  <div class="two">
+    <div class="panel">
+      <h3>Routing</h3>
+      <ul class="tree">
+        <li><b>Repeat issue</b><span>Reply with how it was fixed before, with the source link.</span></li>
+        <li><b>Issue, task done</b><span>Explain the fix; suggest a guide update.</span></li>
+        <li><b>Issue, task open</b><span>Reply with current status and owner.</span></li>
+        <li><b>New issue</b><span>Acknowledge and draft a ClickUp task for approval.</span></li>
+        <li><b>Feature request</b><span>Draft a feature task and acknowledge.</span></li>
+        <li><b>Question</b><span>Answer from guides, past threads and ClickUp.</span></li>
+        <li><b>Status request</b><span>Read the linked task and report.</span></li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h3>Background jobs</h3>
+      <ul class="tree">
+        <li><b>ClickUp sync</b><span>Every 15 min. A closed task marks its issue resolved.</span></li>
+        <li><b>Guides worker</b><span>After a fix, drafts a guide suggestion from the thread and the real guide text. Daily gap scan.</span></li>
+        <li><b>Sentinel</b><span>Every 15 min. Checks SOP rules like "closed-won deal → DocuSign sent within 24h". No AI.</span></li>
+        <li><b>Nightly cleanup</b><span>Expires old session data.</span></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="two">
+    <div class="panel">
+      <h3>Stack</h3>
+      <div class="tbl"><table>
+        <thead><tr><th>Part</th><th>Uses</th></tr></thead>
+        <tbody>
+          <tr><td>Storage</td><td>Postgres + pgvector for messages, issues, tasks, guides and Sentinel. DynamoDB keeps tenant settings, users and the bot switch.</td></tr>
+          <tr><td>AI</td><td>Gemini 2.5 Flash, then Claude if it fails. Voyage voyage-3.5 embeddings (1024 dims).</td></tr>
+          <tr><td>Dashboard</td><td>React + Vite, FastAPI. Files in MinIO locally, S3 in production.</td></tr>
+          <tr><td>Message pipeline</td><td>AWS Lambda + SQS in production. Not running locally.</td></tr>
+          <tr><td>Removed</td><td>Neo4j (Jul), agent loops (Jul), Ollama (Oct).</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <div class="panel">
+      <h3>Ground rules</h3>
+      <ul class="rules">
+        <li><b>Read only for now.</b> Nothing is written to Slack, ClickUp or HubSpot during this phase.</li>
+        <li><b>Test mode is the one gate.</b> All posts go to the test channel until it's switched off.</li>
+        <li><b>Every answer cites a source.</b> No verifiable source means a human gets it instead.</li>
+        <li><b>CRM data is never stored.</b> Sentinel keeps pass/fail and a reference only.</li>
+        <li><b>One ClickUp task per issue,</b> enforced by the database.</li>
+        <li><b>Everything is logged,</b> from drafts and sends to dashboard actions.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ───────── HISTORY ───────── -->
+<section id="history">
+  <div class="sec-head"><h2>History</h2></div>
+  <ol class="timeline">
+    <li><span class="when">Jun 2026</span><h3>V1 built</h3><p>Slack bot with two Claude agent loops per message, Neo4j + Postgres + DynamoDB, dashboard.</p></li>
+    <li><span class="when">14 Jul 2026</span><h3>V2 rebuild, 24 of 27 tasks in one push</h3><p>An audit found repeat-issue detection never worked. Replaced the agent loops with a fixed pipeline, moved to one database, added Sentinel. About 90% fewer AI tokens.</p></li>
+    <li><span class="when">20 Aug 2026</span><h3>Operations diagnostic</h3><p>60 friction points from 12,800 Slack messages; remediation plan and tracker produced.</p></li>
+    <li><span class="when">5 Oct 2026</span><h3>Live audit and S6 Stabilize</h3><p>Found the data frozen since July and several broken pieces. Wave A fixed the same day.</p></li>
+  </ol>
+  <details>
+    <summary>3 V2 items still open</summary>
+    <ul>
+      <li>Full replay of 50 real messages with a live AI model. Blocked on Gemini's free-tier limit.</li>
+      <li>Quality check of guide-suggestion drafts. Same blocker.</li>
+      <li>Turn on the Sentinel SOP rules. Needs connector keys and client sign-off.</li>
+    </ul>
+  </details>
+</section>
+
+<footer>Replaces the June control center. Updated by Claude as sprint tasks close. Specs: Asaar_V2_Spec.docx · Remediation: ASAAR_Operations_Remediation_Plan.docx</footer>
+</div>

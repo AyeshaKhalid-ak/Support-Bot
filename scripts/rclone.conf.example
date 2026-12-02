@@ -1,0 +1,30 @@
+# rclone.conf.example
+# Copy to: ~/.config/rclone/rclone.conf
+# Fill in your AWS credentials below.
+#
+# Remote name used in rclone_sync.sh: "s3-asaar"
+# Change the remote name in rclone_sync.sh if you rename it here.
+#
+# Authentication options (use only ONE):
+#   Option A — IAM role (recommended for EC2/Lambda/developer with role):
+#     Leave access_key_id and secret_access_key blank; rclone uses instance metadata.
+#   Option B — Named profile (~/.aws/credentials):
+#     Set env_auth = true (uses AWS_PROFILE or default profile)
+#   Option C — Static credentials (least preferred — avoid committing real keys):
+#     Fill in access_key_id and secret_access_key directly
+
+[s3-asaar]
+type = s3
+provider = AWS
+env_auth = true
+region = us-east-1
+# access_key_id = YOUR_ACCESS_KEY_ID       # Option C only
+# secret_access_key = YOUR_SECRET_KEY      # Option C only
+# profile = asaar-profile                  # Option B only
+# endpoint =                               # Leave blank for real AWS S3
+acl = private
+server_side_encryption = AES256
+storage_class = STANDARD
+
+# Uncomment to enable transfer acceleration (useful for large vault syncs):
+# use_accelerate_endpoint = true

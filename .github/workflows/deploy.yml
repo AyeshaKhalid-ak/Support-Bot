@@ -1,0 +1,387 @@
+name: Deploy Asaar Lambda Functions
+
+on:
+  push:
+    branches:
+      - main        # → Production deploy
+      - staging     # → Staging deploy (same AWS, different function aliases)
+    paths:
+      - 'lambda/**'
+      - 'api/**'
+      - '.github/workflows/deploy.yml'
+
+  workflow_dispatch:   # Allow manual trigger from GitHub Actions UI
+    inputs:
+      environment:
+        description: 'Deploy target'
+        required: true
+        default: 'staging'
+        type: choice
+        options: [staging, production]
+
+env:
+  AWS_REGION: us-east-1
+  PYTHON_VERSION: '3.11'
+
+jobs:
+
+  # ── 1. Lint & basic checks ──────────────────────────────────────────────────
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install linting tools
+        run: pip install flake8 pyflakes
+
+      - name: Lint Lambda code
+        run: |
+          flake8 lambda/ \
+            --max-line-length=120 \
+            --ignore=E501,W503 \
+            --exclude=lambda/__pycache__
+
+
+  # ── 2. Package Lambda layers ─────────────────────────────────────────────────
+  package:
+    name: Package
+    runs-on: ubuntu-latest
+    needs: lint
+    outputs:
+      artifact-name: ${{ steps.set-artifact.outputs.name }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install dependencies into package dir
+        run: |
+          mkdir -p build/python
+          pip install \
+            -r lambda/requirements.txt \
+            --target build/python \
+            --platform manylinux2014_x86_64 \
+            --only-binary=:all: \
+            --implementation cp \
+            --python-version 311
+
+      - name: Package dependencies layer
+        run: |
+          cd build
+          zip -r9 ../deps_layer.zip python/
+          echo "Dependencies layer: $(du -sh ../deps_layer.zip)"
+
+      - name: Package dispatcher Lambda (fast Slack receiver)
+        run: |
+          cd lambda
+          zip -r9 ../dispatcher.zip dispatcher.py
+          echo "Dispatcher package: $(du -sh ../dispatcher.zip)"
+
+      - name: Package main agent Lambda (SQS processor)
+        run: |
+          cd lambda
+          zip -r9 ../agent.zip \
+            handler.py \
+            agentic_handler.py \
+            triage_handler.py \
+            entity_memory.py \
+            intent_classifier.py \
+            tool_orchestrator.py \
+            response_generator.py \
+            audit_logger.py \
+            session_manager.py \
+            deduplicator.py \
+            error_handler.py \
+            tools/
+          echo "Agent package: $(du -sh ../agent.zip)"
+
+      - name: Package ingestion Lambda (guide uploader)
+        run: |
+          cd lambda/ingestion
+          zip -r9 ../../ingestion.zip handler.py chunker.py
+          echo "Ingestion package: $(du -sh ../../ingestion.zip)"
+
+      - name: Package obsidian ingestion Lambda (Obsidian vault sync)
+        run: |
+          cd lambda/ingestion
+          zip -r9 ../../obsidian_ingestion.zip obsidian_ingestion.py chunker.py
+          echo "Obsidian ingestion package: $(du -sh ../../obsidian_ingestion.zip)"
+
+      - name: Package feedback Lambda
+        run: |
+          cd lambda/feedback
+          zip -r9 ../../feedback.zip handler.py
+          echo "Feedback package: $(du -sh ../../feedback.zip)"
+
+      - name: Package keepalive Lambda
+        run: |
+          cd lambda/keepalive
+          zip -r9 ../../keepalive.zip handler.py
+          echo "Keepalive package: $(du -sh ../../keepalive.zip)"
+
+      - name: Package platform API Lambda
+        run: |
+          cd api
+          zip -r9 ../platform_api.zip \
+            main.py handler.py config.py models.py db.py auth.py \
+            rag.py storage.py graph.py \
+            routes/ services/
+          echo "Platform API package: $(du -sh ../platform_api.zip)"
+
+      - name: Install platform API dependencies into separate layer
+        run: |
+          mkdir -p build_api/python
+          pip install \
+            -r api/requirements.txt \
+            --target build_api/python \
+            --platform manylinux2014_x86_64 \
+            --only-binary=:all: \
+            --implementation cp \
+            --python-version 311
+          cd build_api
+          zip -r9 ../platform_api_deps.zip python/
+          echo "Platform API deps layer: $(du -sh ../platform_api_deps.zip)"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lambda-packages
+          path: |
+            dispatcher.zip
+            agent.zip
+            ingestion.zip
+            obsidian_ingestion.zip
+            feedback.zip
+            keepalive.zip
+            deps_layer.zip
+            platform_api.zip
+            platform_api_deps.zip
+          retention-days: 7
+
+      - id: set-artifact
+        run: echo "name=lambda-packages" >> $GITHUB_OUTPUT
+
+
+  # ── 3. Deploy to AWS ─────────────────────────────────────────────────────────
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-latest
+    needs: package
+    environment:
+      name: ${{ github.ref == 'refs/heads/main' && 'production' || 'staging' }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Lambda packages
+        uses: actions/download-artifact@v4
+        with:
+          name: lambda-packages
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Determine environment suffix
+        id: env
+        run: |
+          if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            echo "suffix=prod" >> $GITHUB_OUTPUT
+            echo "alias=prod" >> $GITHUB_OUTPUT
+          else
+            echo "suffix=staging" >> $GITHUB_OUTPUT
+            echo "alias=staging" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Update dependencies layer
+        id: update-layer
+        run: |
+          LAYER_ARN=$(aws lambda publish-layer-version \
+            --layer-name asaar-deps \
+            --description "Asaar bot Python dependencies" \
+            --zip-file fileb://deps_layer.zip \
+            --compatible-runtimes python3.11 \
+            --query LayerVersionArn \
+            --output text)
+          echo "layer-arn=${LAYER_ARN}" >> $GITHUB_OUTPUT
+          echo "Published layer: ${LAYER_ARN}"
+
+      - name: Deploy asaar-dispatcher Lambda (API Gateway receiver)
+        run: |
+          aws lambda update-function-code \
+            --function-name asaar-dispatcher-${{ steps.env.outputs.suffix }} \
+            --zip-file fileb://dispatcher.zip \
+            --publish
+
+          aws lambda wait function-updated \
+            --function-name asaar-dispatcher-${{ steps.env.outputs.suffix }}
+
+          # Dispatcher only needs boto3 (in runtime) — attach deps layer anyway for consistency
+          aws lambda update-function-configuration \
+            --function-name asaar-dispatcher-${{ steps.env.outputs.suffix }} \
+            --layers ${{ steps.update-layer.outputs.layer-arn }} \
+            --handler dispatcher.lambda_handler \
+            --timeout 10 \
+            --memory-size 128
+
+          echo "✅ asaar-dispatcher deployed"
+
+      - name: Deploy asaar-agent Lambda (SQS processor + TriageAgent)
+        run: |
+          aws lambda update-function-code \
+            --function-name asaar-agent-${{ steps.env.outputs.suffix }} \
+            --zip-file fileb://agent.zip \
+            --publish
+
+          # Wait for update to complete
+          aws lambda wait function-updated \
+            --function-name asaar-agent-${{ steps.env.outputs.suffix }}
+
+          # Sprint 2: agent now includes triage_handler + entity_memory + tools/
+          # Increase memory to 768 MB to accommodate dual-agent (triage + response) workload
+          aws lambda update-function-configuration \
+            --function-name asaar-agent-${{ steps.env.outputs.suffix }} \
+            --layers ${{ steps.update-layer.outputs.layer-arn }} \
+            --handler handler.lambda_handler \
+            --timeout 300 \
+            --memory-size 768
+
+          echo "✅ asaar-agent deployed (with TriageAgent Sprint 2)"
+
+      - name: Deploy asaar-ingestion Lambda (guide uploader)
+        run: |
+          aws lambda update-function-code \
+            --function-name asaar-ingestion-${{ steps.env.outputs.suffix }} \
+            --zip-file fileb://ingestion.zip \
+            --publish
+          aws lambda wait function-updated \
+            --function-name asaar-ingestion-${{ steps.env.outputs.suffix }}
+          echo "✅ asaar-ingestion deployed"
+
+      - name: Deploy asaar-obsidian-ingestion Lambda (Sprint 3 — Obsidian vault pipeline)
+        run: |
+          aws lambda update-function-code \
+            --function-name asaar-obsidian-ingestion-${{ steps.env.outputs.suffix }} \
+            --zip-file fileb://obsidian_ingestion.zip \
+            --publish
+
+          aws lambda wait function-updated \
+            --function-name asaar-obsidian-ingestion-${{ steps.env.outputs.suffix }}
+
+          # S3 ObjectCreated trigger on asaar-obsidian-vault bucket (set up in AWS console
+          # or via aws_setup.sh — see scripts/rclone_sync.sh for sync instructions)
+          aws lambda update-function-configuration \
+            --function-name asaar-obsidian-ingestion-${{ steps.env.outputs.suffix }} \
+            --layers ${{ steps.update-layer.outputs.layer-arn }} \
+            --handler obsidian_ingestion.lambda_handler \
+            --timeout 300 \
+            --memory-size 512 \
+            --environment "Variables={OBSIDIAN_VAULT_BUCKET=asaar-obsidian-vault,AWS_REGION=${{ env.AWS_REGION }}}"
+
+          echo "✅ asaar-obsidian-ingestion deployed"
+
+      - name: Deploy asaar-feedback Lambda
+        run: |
+          aws lambda update-function-code \
+            --function-name asaar-feedback-${{ steps.env.outputs.suffix }} \
+            --zip-file fileb://feedback.zip \
+            --publish
+          aws lambda wait function-updated \
+            --function-name asaar-feedback-${{ steps.env.outputs.suffix }}
+          echo "✅ asaar-feedback deployed"
+
+      - name: Deploy asaar-keepalive Lambda
+        run: |
+          aws lambda update-function-code \
+            --function-name asaar-keepalive-${{ steps.env.outputs.suffix }} \
+            --zip-file fileb://keepalive.zip \
+            --publish
+          aws lambda wait function-updated \
+            --function-name asaar-keepalive-${{ steps.env.outputs.suffix }}
+          echo "✅ asaar-keepalive deployed"
+
+      - name: Publish platform API dependencies layer
+        id: update-api-layer
+        run: |
+          LAYER_ARN=$(aws lambda publish-layer-version \
+            --layer-name asaar-platform-api-deps \
+            --description "Asaar platform API Python dependencies" \
+            --zip-file fileb://platform_api_deps.zip \
+            --compatible-runtimes python3.11 \
+            --query LayerVersionArn \
+            --output text)
+          echo "layer-arn=${LAYER_ARN}" >> $GITHUB_OUTPUT
+          echo "Published platform API layer: ${LAYER_ARN}"
+
+      - name: Deploy asaar-platform-api Lambda
+        run: |
+          aws lambda update-function-code \
+            --function-name asaar-platform-api-${{ steps.env.outputs.suffix }} \
+            --zip-file fileb://platform_api.zip \
+            --publish
+          aws lambda wait function-updated \
+            --function-name asaar-platform-api-${{ steps.env.outputs.suffix }}
+          aws lambda update-function-configuration \
+            --function-name asaar-platform-api-${{ steps.env.outputs.suffix }} \
+            --layers ${{ steps.update-api-layer.outputs.layer-arn }} \
+            --handler handler.handler
+          echo "✅ asaar-platform-api deployed"
+
+      - name: Summary
+        run: |
+          echo "## Deploy Summary" >> $GITHUB_STEP_SUMMARY
+          echo "**Environment:** ${{ steps.env.outputs.suffix }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Functions deployed:**" >> $GITHUB_STEP_SUMMARY
+          echo "- asaar-dispatcher-${{ steps.env.outputs.suffix }} (API Gateway receiver, 10s timeout)" >> $GITHUB_STEP_SUMMARY
+          echo "- asaar-agent-${{ steps.env.outputs.suffix }} (SQS processor, 300s timeout)" >> $GITHUB_STEP_SUMMARY
+          echo "- asaar-ingestion-${{ steps.env.outputs.suffix }}" >> $GITHUB_STEP_SUMMARY
+          echo "- asaar-obsidian-ingestion-${{ steps.env.outputs.suffix }}" >> $GITHUB_STEP_SUMMARY
+          echo "- asaar-feedback-${{ steps.env.outputs.suffix }}" >> $GITHUB_STEP_SUMMARY
+          echo "- asaar-keepalive-${{ steps.env.outputs.suffix }}" >> $GITHUB_STEP_SUMMARY
+          echo "- asaar-platform-api-${{ steps.env.outputs.suffix }}" >> $GITHUB_STEP_SUMMARY
+
+
+# ── Required GitHub Secrets ───────────────────────────────────────────────────
+# Add these in GitHub → Settings → Secrets and variables → Actions:
+#
+#   AWS_ACCESS_KEY_ID       — IAM user with Lambda:UpdateFunctionCode permission
+#   AWS_SECRET_ACCESS_KEY   — IAM user secret key
+#
+# Lambda function names expected in AWS (create before first deploy):
+#
+#   asaar-dispatcher-prod / asaar-dispatcher-staging
+#     Handler: dispatcher.lambda_handler | Runtime: python3.11
+#     Timeout: 10s | Memory: 128MB
+#     Trigger: API Gateway (HTTP) — this is the Slack Events API webhook URL
+#     Env vars: SQS_QUEUE_URL, AWS_REGION
+#     IAM: secretsmanager:GetSecretValue (asaar/prod/slack), sqs:SendMessage
+#
+#   asaar-agent-prod / asaar-agent-staging
+#     Handler: handler.lambda_handler | Runtime: python3.11
+#     Timeout: 300s | Memory: 512MB
+#     Trigger: SQS (asaar-events queue) — batch size 1, partial batch failures enabled
+#     Env vars: DYNAMODB_TABLE, CLICKUP_WORKSPACE_ID, MONITORED_CHANNELS,
+#               TENANT_ID, AWS_REGION
+#     IAM: secretsmanager:GetSecretValue (asaar/prod/*), sqs:ReceiveMessage,
+#          sqs:DeleteMessage, sqs:GetQueueAttributes, dynamodb:GetItem,
+#          dynamodb:PutItem
+#
+#   asaar-ingestion-prod / asaar-ingestion-staging
+#   asaar-feedback-prod / asaar-feedback-staging
+#   asaar-keepalive-prod / asaar-keepalive-staging
+#   asaar-platform-api-prod / asaar-platform-api-staging
+#     Handler: handler.handler | Runtime: python3.11
+#     Env vars: ASAAR_SECRET_KEY, ASAAR_DYNAMODB_TABLE, ASAAR_AWS_REGION,
+#               ASAAR_CORS_ORIGINS_RAW (API Gateway URL or Vercel URL)

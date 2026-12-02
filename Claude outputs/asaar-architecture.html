@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Asaar Bot — Architecture</title>
+<meta name="description" content="Asaar Medical AI Support Bot (V2) — system architecture: reactive message-flow pipeline, proactive connector sentinel, and technology stack.">
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.15.0/dist/mermaid.min.js" integrity="sha384-yQ4mmBBT+vhTAwjFH0toJXNYJ6O4usWnt6EPIdWwrRvx2V/n5lXuDZQwQFeSFydF" crossorigin="anonymous"></script>
+<style>
+:root{
+  color-scheme: light dark;
+  --bg:#f1f5f9; --surface:#ffffff; --border:#e2e8f0; --text:#0f172a; --muted:#64748b;
+  --pri:#2563eb; --pri-bg:#eff6ff; --ok:#16a34a; --ok-bg:#f0fdf4;
+  --warn:#d97706; --warn-bg:#fffbeb; --danger:#dc2626; --danger-bg:#fef2f2;
+  --purple:#7c3aed; --purple-bg:#f5f3ff;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0b1120; --surface:#111827; --border:#243044; --text:#e5edf7; --muted:#93a4bd;
+    --pri:#60a5fa; --pri-bg:#132038; --ok:#4ade80; --ok-bg:#0f2418;
+    --warn:#fbbf24; --warn-bg:#2a2010; --danger:#f87171; --danger-bg:#2a1414;
+    --purple:#a78bfa; --purple-bg:#1c1633;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0b1120; --surface:#111827; --border:#243044; --text:#e5edf7; --muted:#93a4bd;
+  --pri:#60a5fa; --pri-bg:#132038; --ok:#4ade80; --ok-bg:#0f2418;
+  --warn:#fbbf24; --warn-bg:#2a2010; --danger:#f87171; --danger-bg:#2a1414;
+  --purple:#a78bfa; --purple-bg:#1c1633;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:var(--bg);color:var(--text);font-size:13px;line-height:1.5;padding:0 16px 60px}
+.wrap{max-width:980px;margin:0 auto}
+.hdr{position:sticky;top:0;z-index:20;background:var(--surface);border-bottom:1px solid var(--border);margin:0 -16px 24px;padding:14px 20px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.hdr-icon{width:34px;height:34px;background:var(--pri);border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:17px}
+.hdr h1{font-size:16px;font-weight:700}
+.hdr .sub{font-size:11px;color:var(--muted)}
+.theme-btn{margin-left:auto;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:6px 12px;font-size:12px;cursor:pointer}
+.gap{margin-bottom:28px}
+.sec-hd{font-size:14px;font-weight:700;margin-bottom:12px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:20px}
+.card-hd{font-size:13px;font-weight:700;margin-bottom:10px}
+.mermaid-wrap{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:18px;overflow-x:auto;text-align:center}
+.cols3{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.stack{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px}
+.stack-icon{font-size:22px;margin-bottom:6px}
+.stack-name{font-size:13px;font-weight:700;margin-bottom:4px}
+.stack-role{font-size:11.5px;color:var(--muted)}
+.tag{display:inline-block;font-size:10px;font-weight:600;padding:2px 8px;border-radius:20px}
+.tag.pri{background:var(--pri-bg);color:var(--pri)}
+.tag.ok{background:var(--ok-bg);color:var(--ok)}
+.tag.warn{background:var(--warn-bg);color:var(--warn)}
+.tag.red{background:var(--danger-bg);color:var(--danger)}
+.tag.pur{background:var(--purple-bg);color:var(--purple)}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.03em}
+tbody tr:last-child td{border-bottom:none}
+.note{font-size:11px;color:var(--muted);margin-top:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="hdr">
+    <div class="hdr-icon">🏗</div>
+    <div>
+      <h1>Asaar Medical AI Support Bot — Architecture</h1>
+      <div class="sub">V2 Lightweight Rebuild · Craftbent Solutions (CBS) · spec locked Jul 14 2026</div>
+    </div>
+    <button class="theme-btn" onclick="toggleTheme()">◐ Theme</button>
+  </div>
+
+  <div class="gap">
+    <div class="sec-hd">📡 Message Flow (reactive)</div>
+    <div class="mermaid-wrap">
+      <div class="mmd" style="text-align:left;display:inline-block">
+flowchart LR
+    A([👤 Slack]) -->|event| B[Dispatcher Lambda]
+    B -->|200 OK| A
+    B --> C[(SQS)]
+    C --> D[Pipeline Lambda]
+    D --> E{Noise gate}
+    E -->|noise| X[Store + stop]
+    E -->|signal| F[Classify · Gemini Flash]
+    F --> G[Match · pgvector cosine]
+    G --> H{Router · Python tree}
+    H --> I[Retrieve guides + history]
+    I --> J[Draft · Gemini Flash]
+    J --> K{Test mode?}
+    K -->|on| T([💬 Test channel])
+    K -->|off| R([💬 Client thread])
+    D <--> P[(Postgres + pgvector)]
+    I <--> U[ClickUp API]
+      </div>
+    </div>
+    <p class="note">Two AWS Lambdas: the Dispatcher acknowledges Slack in &lt;200 ms, then SQS decouples the work so nothing is lost to Slack's 3-second timeout. The Pipeline Lambda runs the full 8-step flow — exactly two Gemini Flash calls on the longest path, everything else deterministic Python.</p>
+  </div>
+
+  <div class="gap">
+    <div class="sec-hd">🛰 Connector Sentinel (proactive)</div>
+    <div class="mermaid-wrap">
+      <div class="mmd" style="text-align:left;display:inline-block">
+flowchart LR
+    HS[HubSpot webhook] --> EV[Rule evaluator · pure code]
+    A1[Aloware poll 15-30 min] --> EV
+    A2[DocuSign poll] --> EV
+    A3[HumbleFax poll] --> EV
+    RB[(sentinel_rules)] --> EV
+    EV -->|pass / fail| RUNS[(sentinel_runs)]
+    EV -->|fail| AL([🚨 Slack alert to owner])
+    RUNS --> DASH[Sentinel dashboard tab]
+      </div>
+    </div>
+    <p class="note">Rules are declarative rows: "when [trigger in tool A], expect [state in tool B] within [N hours]" — authored in the dashboard from the contract-workflow SOPs (CCNC, MSMP, PPIPA, SigMD, Target Health, General LEAD). Evaluation costs zero tokens. New rules run in <strong>observe mode</strong> (dashboard only) for a week before Slack alerting is enabled.</p>
+  </div>
+
+  <div class="gap">
+    <div class="sec-hd">🧱 Technology Stack — everything essential, nothing twice</div>
+    <div class="cols3">
+      <div class="stack"><div class="stack-icon">⚡</div><div class="stack-name">AWS Lambda × 2 + SQS</div><div class="stack-role">Dispatcher (fast ACK &lt;200ms) + Pipeline (full flow). SQS decouples Slack's 3s timeout. Python 3.11.</div><div style="margin-top:6px"><span class="tag warn">AWS Serverless</span></div></div>
+      <div class="stack"><div class="stack-icon">🧠</div><div class="stack-name">Gemini 2.5 Flash</div><div class="stack-role">Primary LLM — classify + draft. Strict JSON schema validation on every call. Cost-optimal for high-frequency small calls.</div><div style="margin-top:6px"><span class="tag pri">Primary</span></div></div>
+      <div class="stack"><div class="stack-icon">🛟</div><div class="stack-name">Claude (fallback + Sonnet)</div><div class="stack-role">Haiku retries any failed/invalid Gemini call. Sonnet writes guide suggestions (rare, quality-critical). Ollama removed.</div><div style="margin-top:6px"><span class="tag pur">Anthropic</span></div></div>
+      <div class="stack"><div class="stack-icon">🗄</div><div class="stack-name">Postgres + pgvector</div><div class="stack-role">The ONLY database. Messages, clusters (+embeddings), replies, guide chunks, suggestions, ClickUp mirror, entities, sentinel rules/runs, users, audit.</div><div style="margin-top:6px"><span class="tag ok">Single store</span></div></div>
+      <div class="stack"><div class="stack-icon">🧭</div><div class="stack-name">Voyage voyage-2</div><div class="stack-role">1024-dim embeddings for messages, clusters and guide chunks. Cluster embedding refreshed every 5th attach (running centroid).</div><div style="margin-top:6px"><span class="tag pri">Embeddings</span></div></div>
+      <div class="stack"><div class="stack-icon">💬</div><div class="stack-name">Slack API</div><div class="stack-role">Signature-verified inbound events; replies via chat.postMessage. Test-mode flag routes ALL posts to the test channel until flipped.</div><div style="margin-top:6px"><span class="tag ok">In + Out (gated)</span></div></div>
+      <div class="stack"><div class="stack-icon">✅</div><div class="stack-name">ClickUp API</div><div class="stack-role">Task creation (one per cluster, DB-enforced) + read-only status sync every 15 min. Never modifies existing tasks.</div><div style="margin-top:6px"><span class="tag pri">Create + read</span></div></div>
+      <div class="stack"><div class="stack-icon">🛰</div><div class="stack-name">Connector Sentinel</div><div class="stack-role">HubSpot webhook receiver + Aloware/DocuSign/HumbleFax pollers. Read-only SOP checks, zero LLM tokens, Slack alerts on failure.</div><div style="margin-top:6px"><span class="tag red">Proactive</span></div></div>
+      <div class="stack"><div class="stack-icon">🔑</div><div class="stack-name">AWS Secrets Manager</div><div class="stack-role">Slack, Gemini, Anthropic, Voyage, ClickUp and connector credentials. Lazy-loaded, cached per Lambda instance.</div><div style="margin-top:6px"><span class="tag warn">AWS Secrets</span></div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-hd">Retired in V2</div>
+    <table>
+      <thead><tr><th>Component</th><th>Replaced by</th></tr></thead>
+      <tbody>
+        <tr><td>Neo4j (clusters, edges)</td><td>Postgres tables + foreign keys</td></tr>
+        <tr><td>DynamoDB (entities, sessions, audit)</td><td>Postgres + nightly TTL-cleanup job</td></tr>
+        <tr><td>triage_handler.py + agentic_handler.py (Sonnet tool loops)</td><td>classify.py + router.py (deterministic)</td></tr>
+        <tr><td>intent_classifier.py + decompose keyword heuristics</td><td>One Gemini structured-classification call</td></tr>
+        <tr><td>Gemini → Haiku → Ollama fallback chain</td><td>Gemini → Claude, strict JSON validation</td></tr>
+        <tr><td>Hub's separate weak drafting path</td><td>Shared drafter.py — hub preview = what gets sent</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+</div>
+
+<script>
+function currentDark(){
+  var t=document.documentElement.getAttribute('data-theme');
+  if(t) return t==='dark';
+  return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+async function renderMermaid(){
+  var dark=currentDark();
+  mermaid.initialize({startOnLoad:false, theme: dark?'dark':'default', securityLevel:'strict', flowchart:{curve:'basis', padding:20}});
+  var nodes=document.querySelectorAll('.mmd');
+  for(var i=0;i<nodes.length;i++){
+    var el=nodes[i];
+    if(!el.dataset.src) el.dataset.src=el.textContent;
+    try{
+      var out=await mermaid.render('mmdsvg'+i+'_'+Date.now(), el.dataset.src);
+      el.innerHTML=out.svg;
+    }catch(e){ el.textContent=el.dataset.src; }
+  }
+}
+function toggleTheme(){
+  var dark=currentDark();
+  document.documentElement.setAttribute('data-theme', dark?'light':'dark');
+  renderMermaid();
+}
+renderMermaid();
+</script>
+</body>
+</html>
