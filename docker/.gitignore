@@ -20,3 +20,6 @@ venv/
 .vscode/
 .idea/
 *.swp
+
+# Backups of .env (contain secrets)
+.env.bak*
