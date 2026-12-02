@@ -76,7 +76,7 @@ services:
   # Console: http://localhost:9001
   # ─────────────────────────────────────────────
   minio:
-    image: minio/minio:latest
+    image: pgsty/minio:latest   # minio/minio was removed from Docker Hub; pgsty/minio is a drop-in fork
     container_name: asaar-minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -100,7 +100,7 @@ services:
   # MinIO bucket init (runs once)
   # ─────────────────────────────────────────────
   minio-init:
-    image: minio/mc:latest
+    image: pgsty/minio:latest   # ships the mc client too (minio/mc no longer on Docker Hub)
     container_name: asaar-minio-init
     depends_on:
       minio:
